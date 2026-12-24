@@ -45,6 +45,7 @@ import {
 } from '@/lib/fields'
 import { imageAspectRatioInfo } from '@/lib/imageAspect'
 import * as ops from '@/lib/ops'
+import { useToday } from '@/lib/today'
 import { useProjectTables } from '@/lib/relations'
 import type { TableUpdater } from '@/lib/queries'
 import { useGradualList } from '@/lib/useGradualList'
@@ -67,6 +68,7 @@ export function KanbanView({
   // Sorting by a relation field compares the labels of the linked records,
   // which live in a sibling table.
   const tables = useProjectTables()
+  const today = useToday()
   const selectFields = table.fields.filter((f) => f.type === 'select')
   const groupField = selectFields.find((f) => f.id === config.groupByFieldId)
   const imageFields = table.fields.filter(isCoverField)
@@ -111,12 +113,12 @@ export function KanbanView({
   const derived = useMemo(
     () =>
       applySorts(
-        applyFilters(table.records, config.filters, table.fields, config.filterMatch),
+        applyFilters(table.records, config.filters, table.fields, config.filterMatch, today),
         config.sorts,
         table.fields,
         tables
       ),
-    [table.records, table.fields, config.filters, config.filterMatch, config.sorts, tables]
+    [table.records, table.fields, config.filters, config.filterMatch, config.sorts, tables, today]
   )
   const groups = useMemo(
     () => (groupField ? groupRecords(derived, groupField) : []),

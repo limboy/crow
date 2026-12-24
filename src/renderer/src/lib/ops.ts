@@ -11,6 +11,7 @@ import {
 } from '@shared/types'
 import { patchTable, reconcileTableRelations } from '@shared/tables'
 import { parseCellText } from './cellText'
+import { linkedRecordIds, nextChoiceColor } from './fields'
 
 export { deleteField, deleteTable, patchTable } from '@shared/tables'
 
@@ -237,6 +238,116 @@ export function setRecordValue(
   }
 }
 
+/** `add` and `remove` are for fields that hold several values. */
+export type BulkMode = 'replace' | 'add' | 'remove'
+
+/** Changes one field on several records at once. Records that already have
+ *  the value are left as they are, and so don't count as modified. */
+export function setRecordsValue(
+  table: Table,
+  recordIds: string[],
+  fieldId: string,
+  value: unknown,
+  mode: BulkMode = 'replace'
+): Table {
+  const ids = new Set(recordIds)
+  const listed: unknown[] = Array.isArray(value) ? value : []
+  let changed = false
+  const records = table.records.map((record) => {
+    if (!ids.has(record.id)) return record
+    const old = record.values[fieldId]
+    const held: unknown[] = Array.isArray(old) ? old : []
+    const next =
+      mode === 'add'
+        ? [...held, ...listed.filter((item) => !held.includes(item))]
+        : mode === 'remove'
+          ? held.filter((item) => !listed.includes(item))
+          : value
+    if (sameValue(mode === 'replace' ? old : held, next)) return record
+    changed = true
+    return { ...record, values: { ...record.values, [fieldId]: next } }
+  })
+  return changed ? { ...table, records } : table
+}
+
+/** Adds a choice to a select field and picks it for the record, as one edit. */
+export function pickNewChoice(
+  table: Table,
+  recordId: string,
+  fieldId: string,
+  name: string
+): Table {
+  const field = table.fields.find((f) => f.id === fieldId)
+  const record = table.records.find((r) => r.id === recordId)
+  if (!field || !record) return table
+  const choices = field.options?.choices ?? []
+  const choice: SelectChoice = { id: crypto.randomUUID(), name, color: nextChoiceColor(choices) }
+  const previous = record.values[fieldId]
+  const value =
+    field.type === 'multiSelect'
+      ? [...(Array.isArray(previous) ? previous : []), choice.id]
+      : choice.id
+  return setRecordValue(
+    {
+      ...table,
+      fields: table.fields.map((f) =>
+        f.id === fieldId ? { ...f, options: { choices: [...choices, choice] } } : f
+      )
+    },
+    recordId,
+    fieldId,
+    value
+  )
+}
+
+/** The value a record needs in its first field to go by `name`, or undefined
+ *  if a name isn't something that field holds. */
+function valueForName(table: Table, name: string): unknown {
+  const primary = table.fields[0]
+  if (!primary || !['text', 'url', 'number'].includes(primary.type)) return undefined
+  return parseCellText(primary, name, { choices: [], tables: [] })?.value
+}
+
+export const canCreateNamed = (table: Table, name: string): boolean =>
+  valueForName(table, name) !== undefined
+
+/** Creates a record called `name` in the table a relation links to, and links
+ *  it to `recordId`. Spans two tables, so it works on the project — which also
+ *  makes it a single step to undo. */
+export function createLinkedRecord(
+  project: Project,
+  field: Field,
+  recordId: string,
+  name: string
+): Project {
+  const relation = field.relation
+  const target = project.tables.find((t) => t.id === relation?.tableId)
+  const source = project.tables.find(
+    (t) =>
+      t.fields.some(
+        (f) => f.id === field.id && f.relation?.inverseFieldId === relation?.inverseFieldId
+      ) && t.records.some((r) => r.id === recordId)
+  )
+  if (!relation || !target || !source) return project
+  const value = valueForName(target, name)
+  if (value === undefined) return project
+
+  const created = newRecord({ [target.fields[0].id]: value })
+  const withRecord = patchTable(project, target.id, (t) => ({
+    ...t,
+    records: [...t.records, created]
+  }))
+  return patchTable(withRecord, source.id, (t) => {
+    const linked = linkedRecordIds(t.records.find((r) => r.id === recordId)?.values[field.id])
+    return setRecordValue(
+      t,
+      recordId,
+      field.id,
+      relation.multiple ? [...linked, created.id] : [created.id]
+    )
+  })
+}
+
 export function deleteRecord(table: Table, recordId: string): Table {
   return { ...table, records: table.records.filter((r) => r.id !== recordId) }
 }
@@ -272,13 +383,6 @@ export function moveField(table: Table, fieldId: string, targetFieldId: string):
   return { ...table, fields }
 }
 
-export function updateField(table: Table, fieldId: string, patch: Partial<Field>): Table {
-  return {
-    ...table,
-    fields: table.fields.map((f) => (f.id === fieldId ? { ...f, ...patch, id: f.id } : f))
-  }
-}
-
 // --- Clipboard --------------------------------------------------------------
 
 /** Compares two cell values, so a paste that changes nothing doesn't leave a
@@ -292,6 +396,13 @@ function sameValue(a: unknown, b: unknown): boolean {
   return false
 }
 
+/** The links of a copied relation cell. Names alone can't say which of two
+ *  records called the same was meant, so a copy carries the ids as well. */
+export interface CopiedLinks {
+  tableId: string
+  ids: string[]
+}
+
 export interface PasteTarget {
   /** Cell the block's top-left corner lands on. */
   anchor: { recordId: string; fieldId: string }
@@ -303,6 +414,24 @@ export interface PasteTarget {
   visibleFieldIds: string[]
   /** Sibling tables, for resolving relation labels back to record ids. */
   tables: Table[]
+  /** Set when the block was copied from Crow: its links, cell for cell. */
+  links?: (CopiedLinks | null)[][]
+  /** Collects names that could mean more than one record, which are skipped. */
+  ambiguous?: Set<string>
+}
+
+/** The copied links as a value for `field`, if it links to the same table and
+ *  the records are still there. */
+function copiedLinks(
+  field: Field,
+  copied: CopiedLinks | null | undefined,
+  tables: Table[]
+): { value: string[]; newChoices?: undefined } | undefined {
+  if (!copied || field.relation?.tableId !== copied.tableId) return undefined
+  const target = tables.find((table) => table.id === copied.tableId)
+  const ids = copied.ids.filter((id) => target?.records.some((record) => record.id === id))
+  if (ids.length === 0) return undefined
+  return { value: field.relation.multiple ? ids : ids.slice(0, 1) }
 }
 
 /**
@@ -315,7 +444,7 @@ export interface PasteTarget {
  * many cells it covered.
  */
 export function pasteCells(table: Table, grid: string[][], target: PasteTarget): Table {
-  const { anchor, orderedRecordIds, visibleFieldIds, tables } = target
+  const { anchor, orderedRecordIds, visibleFieldIds, tables, links, ambiguous } = target
   const colStart = visibleFieldIds.indexOf(anchor.fieldId)
   const rowStart = orderedRecordIds.indexOf(anchor.recordId)
   if (grid.length === 0 || colStart === -1 || rowStart === -1) return table
@@ -349,10 +478,12 @@ export function pasteCells(table: Table, grid: string[][], target: PasteTarget):
       const fieldId = visibleFieldIds[colStart + colOffset]
       const field = fieldId === undefined ? undefined : fieldsById.get(fieldId)
       if (!field) return
-      const parsed = parseCellText(field, text, {
-        choices: [...(field.options?.choices ?? []), ...(addedChoices.get(field.id) ?? [])],
-        tables
-      })
+      const parsed = copiedLinks(field, links?.[rowOffset]?.[colOffset], tables) ??
+        parseCellText(field, text, {
+          choices: [...(field.options?.choices ?? []), ...(addedChoices.get(field.id) ?? [])],
+          tables,
+          ambiguous
+        })
       // null means the text isn't usable here (a word in a number column, an
       // image cell): the cell keeps what it had rather than being emptied.
       if (!parsed) return

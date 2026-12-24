@@ -116,7 +116,74 @@ test('an outside change during an unsaved edit is merged, not overwritten', asyn
   assert.equal(await saving.flushPendingSaves(), null)
   assert.deepEqual(recordIds(await onDisk(doc.path)).sort(), ['a', 'from-app', 'from-cli'])
   assert.deepEqual(recordIds(doc.cached()).sort(), ['a', 'from-app', 'from-cli'])
-  assert.equal(history.historySnapshot(doc.id), '0:0')
+  assert.equal(history.historySnapshot(doc.id), '1:0')
+})
+
+/** Undo or redo the way the app does it. */
+const step = (doc, take) => {
+  const restored = take(doc.id, doc.cached())
+  if (restored) saving.commitProject(doc.client, doc.id, restored)
+  return restored
+}
+const noteOf = (doc, id) =>
+  doc.cached().tables[0].records.find((r) => r.id === id)?.values.note
+const pickUp = async (doc) => {
+  saving.reloadProjects(doc.client)
+  assert.equal(await saving.flushPendingSaves(), null)
+}
+
+test('undo and redo take back my edits and leave outside ones alone', async () => {
+  const doc = await open('a', 'b')
+  doc.edit((p) => setValue(p, 'a', 'note', 'first'))
+  await saving.flushPendingSaves()
+  await outside(doc.path, add('from-cli'))
+  await pickUp(doc)
+  await outside(doc.path, (p) => setValue(p, 'b', 'note', 'cli'))
+  await pickUp(doc)
+  doc.edit((p) => setValue(p, 'a', 'note', 'second'))
+  await saving.flushPendingSaves()
+  await outside(doc.path, add('from-cli-2'))
+  await pickUp(doc)
+
+  const check = (note) => {
+    assert.equal(noteOf(doc, 'a'), note)
+    assert.equal(noteOf(doc, 'b'), 'cli')
+    assert.deepEqual(recordIds(doc.cached()), ['a', 'b', 'from-cli', 'from-cli-2'])
+  }
+  check('second')
+  step(doc, history.undoSnapshot)
+  check('first')
+  step(doc, history.undoSnapshot)
+  check(undefined)
+  assert.equal(step(doc, history.undoSnapshot), undefined)
+  step(doc, history.redoSnapshot)
+  check('first')
+  step(doc, history.redoSnapshot)
+  check('second')
+  await saving.flushPendingSaves()
+  assert.deepEqual(recordIds(await onDisk(doc.path)), ['a', 'b', 'from-cli', 'from-cli-2'])
+})
+
+test('a record deleted here comes back with undo after an outside change', async () => {
+  const doc = await open('a', 'b')
+  doc.edit((p) => withRecords(p, (records) => records.filter((r) => r.id !== 'a')))
+  await saving.flushPendingSaves()
+  await outside(doc.path, add('from-cli'))
+  await pickUp(doc)
+  step(doc, history.undoSnapshot)
+  assert.deepEqual(recordIds(doc.cached()), ['a', 'b', 'from-cli'])
+})
+
+test('undo skips a step whose record was deleted outside', async () => {
+  const doc = await open('a', 'b')
+  doc.edit((p) => setValue(p, 'b', 'note', 'mine'))
+  doc.edit((p) => setValue(p, 'a', 'note', 'mine'))
+  await saving.flushPendingSaves()
+  await outside(doc.path, (p) => withRecords(p, (rs) => rs.filter((r) => r.id !== 'a')))
+  await pickUp(doc)
+  step(doc, history.undoSnapshot)
+  assert.deepEqual(recordIds(doc.cached()), ['b'])
+  assert.equal(noteOf(doc, 'b'), undefined)
 })
 
 test('an edit made while a merging save is in flight is not lost', async () => {

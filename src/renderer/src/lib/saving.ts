@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { mergeProjects } from '@shared/merge'
 import type { Project } from '@shared/types'
-import { clearHistory } from '@/lib/history'
+import { recordOutsideChange } from '@/lib/history'
 
 /**
  * Keeps the open document and its file in step.
@@ -120,16 +120,15 @@ async function reload(state: DocumentState, id: string): Promise<boolean> {
 }
 
 /** Takes in what someone else did to the document since `base`, on top of any
- *  edits made here in the meantime. Undo history describes documents this
- *  window built, so it can't survive one that came from outside: undoing back
- *  past it would throw the outside change away. */
+ *  edits made here in the meantime. Undo history is told, so that undoing back
+ *  past this point doesn't throw the outside change away. */
 function adopt(state: DocumentState, id: string, base: Project, theirs: Project): void {
   const current = cached(state, id)
   if (!current) return
   const next = mergeProjects(base, current, theirs)
   if (next === current) return
   state.queryClient.setQueryData(projectKey(id), next)
-  clearHistory(id)
+  recordOutsideChange(id, current, next)
 }
 
 /** Sends everything still waiting to be saved, and resolves once it has
@@ -165,9 +164,12 @@ export function reloadProjects(queryClient: QueryClient): void {
  *  file's, not something the project has to be saved for. */
 export function renameCachedProject(queryClient: QueryClient, id: string, name: string): void {
   const state = stateFor(queryClient, id)
-  queryClient.setQueryData<Project>(projectKey(id), (project) =>
-    project ? { ...project, name } : project
-  )
+  const current = cached(state, id)
+  if (current) {
+    const renamed = { ...current, name }
+    queryClient.setQueryData(projectKey(id), renamed)
+    recordOutsideChange(id, current, renamed)
+  }
   if (state.synced) state.synced = { ...state.synced, name }
 }
 

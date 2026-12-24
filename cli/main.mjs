@@ -18,16 +18,32 @@ import { randomUUID } from 'crypto'
 import { DATA_FILE, dataVersion, replaceData } from '../src/main/dataFile.ts'
 import { newRecord, newView } from '../src/shared/defaults.ts'
 import { migrateProject } from '../src/shared/migrate.ts'
-import { CHOICE_COLORS, DATE_FORMATS, FIELD_TYPES } from '../src/shared/schema.ts'
+import { canLookUp, isLinkedField, isNumeric, linkedValue } from '../src/shared/linkedValues.ts'
+import {
+  dayOf,
+  isRelativeRange,
+  localToday,
+  RELATIVE_RANGES,
+  resolveDay,
+  resolveRange
+} from '../src/shared/relativeDates.ts'
+import {
+  CHOICE_COLORS,
+  DATE_FORMATS,
+  FIELD_TYPES,
+  ROLLUP_AGGREGATES
+} from '../src/shared/schema.ts'
 import { deleteField, deleteTable, patchTable, reconcileTableRelations } from '../src/shared/tables.ts'
 
-/** Field types the app fills in from the record's own timestamps. They have no
- *  stored value, so nothing may write to them. */
-const COMPUTED_FIELD_TYPES = ['createdTime', 'lastModifiedTime']
+const isTimestampField = (type) => type === 'createdTime' || type === 'lastModifiedTime'
 
-const isComputedField = (type) => COMPUTED_FIELD_TYPES.includes(type)
+/** Field types worked out from the record's own timestamps or the records it
+ *  links to. They have no stored value, so nothing may write to them. */
+const isComputedField = (type) => isTimestampField(type) || isLinkedField(type)
 
-/** The value a field reads for a record, whether it's stored or derived. */
+/** The value a field reads for a record, whether it's stored or derived —
+ *  short of lookups and rollups, which take the rest of the project to work
+ *  out (see `shownValue`). */
 function cellValue(field, record) {
   if (field.type === 'createdTime') return record.createdAt
   if (field.type === 'lastModifiedTime') return record.updatedAt ?? record.createdAt
@@ -229,7 +245,7 @@ function choiceIdFor(field, name) {
 
 async function coerceValue(field, value, project) {
   if (isComputedField(field.type)) {
-    fail(`Field "${field.name}" is a ${field.type} field; the app keeps it from the record itself and it can't be written to`)
+    fail(`Field "${field.name}" is a ${field.type} field; its value is worked out and can't be written to`)
   }
   const projectId = project.id
   if (value === null) return null
@@ -398,12 +414,43 @@ async function applyValues(table, record, input, project) {
   }
 }
 
+/** A value as one piece of text, which is what a lookup shows of a field. */
+function textOf(field, record, tables) {
+  const raw = cellValue(field, record)
+  if (raw === undefined || raw === null || raw === '') return ''
+  const listed = Array.isArray(raw) ? raw : [raw]
+  switch (field.type) {
+    case 'select':
+    case 'multiSelect':
+      return listed.map((id) => choiceName(field, id)).filter(Boolean).join(', ')
+    case 'relation': {
+      const target = tables.find((t) => t.id === field.relation?.tableId)
+      return listed
+        .map((id) => target?.records.find((r) => r.id === id))
+        .filter(Boolean)
+        .map((r) => recordLabel(target, r))
+        .join(', ')
+    }
+    case 'checkbox':
+      return raw === true ? 'Checked' : ''
+    default:
+      return String(raw)
+  }
+}
+
+/** The value a field shows, lookups and rollups included. */
+function shownValue(field, record, table, project) {
+  return isLinkedField(field.type)
+    ? linkedValue(field, record, table, project.tables, textOf)
+    : cellValue(field, record)
+}
+
 /** Stored record -> agent-friendly shape (values keyed by field name, choices
  *  and linked records by name). */
 function humanize(table, record, project) {
   const values = {}
   for (const field of table.fields) {
-    const raw = cellValue(field, record)
+    const raw = shownValue(field, record, table, project)
     if (raw === undefined || raw === null) continue
     if (field.type === 'select') {
       const name = choiceName(field, raw)
@@ -427,20 +474,156 @@ function humanize(table, record, project) {
   return { id: record.id, createdAt: record.createdAt, updatedAt: record.updatedAt ?? record.createdAt, values }
 }
 
-function matchesWhere(humanized, where) {
-  return Object.entries(where).every(([name, expected]) => {
-    const actual = humanized.values[name]
-    if (expected === null) return actual === undefined
-    if (Array.isArray(actual)) return actual.includes(expected)
-    return actual === expected
+const isDateLike = (field) => field.type === 'date' || isTimestampField(field.type)
+const isNumberLike = (field) => isNumeric(field) || field.type === 'rollup'
+
+/** A date-ish value as the local day and time it falls on. */
+function localMoment(field, value) {
+  if (!isTimestampField(field.type)) return value
+  const date = new Date(value)
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${dayOf(date)}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/** Orders a value against what a query names: negative, zero or positive. A
+ *  day takes in everything that happens on it, so 10:00 today is neither
+ *  before nor after "today". */
+function compareTo(field, actual, expected) {
+  if (isDateLike(field)) {
+    const wanted = resolveDay(String(expected), localToday())
+    if (!/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(wanted)) {
+      fail(`Field "${field.name}" is compared with a date (YYYY-MM-DD[THH:mm]), today, tomorrow or yesterday; got ${JSON.stringify(expected)}`)
+    }
+    const moment = localMoment(field, actual).slice(0, wanted.length)
+    return moment < wanted ? -1 : moment > wanted ? 1 : 0
+  }
+  if (isNumberLike(field)) {
+    const wanted = Number(expected)
+    if (expected === '' || typeof expected === 'boolean' || Number.isNaN(wanted)) {
+      fail(`Field "${field.name}" is compared with a number, got ${JSON.stringify(expected)}`)
+    }
+    return actual - wanted
+  }
+  fail(`Field "${field.name}" is a ${field.type} field, which has no order; gt, gte, lt and lte work on numbers and dates`)
+}
+
+const has = (actual, text) =>
+  (Array.isArray(actual) ? actual : [String(actual)]).some((item) =>
+    String(item).toLowerCase().includes(String(text).toLowerCase())
+  )
+const equals = (field, actual, expected) => {
+  if (actual === undefined) return expected === null
+  if (expected === null) return false
+  if (isDateLike(field)) return compareTo(field, actual, expected) === 0
+  return Array.isArray(actual) ? actual.includes(expected) : actual === expected
+}
+const list = (operator, expected) =>
+  Array.isArray(expected) ? expected : fail(`"${operator}" takes an array, got ${JSON.stringify(expected)}`)
+
+/** What --where can ask of a field besides plain equality. Each gets the value
+ *  as list-records shows it; a missing one only satisfies those that say so. */
+const WHERE_OPERATORS = {
+  is: equals,
+  isNot: (field, actual, expected) => !equals(field, actual, expected),
+  in: (field, actual, expected) => list('in', expected).some((item) => equals(field, actual, item)),
+  notIn: (field, actual, expected) =>
+    !list('notIn', expected).some((item) => equals(field, actual, item)),
+  contains: (_field, actual, expected) => actual !== undefined && has(actual, expected),
+  notContains: (_field, actual, expected) => actual === undefined || !has(actual, expected),
+  gt: (field, actual, expected) => actual !== undefined && compareTo(field, actual, expected) > 0,
+  gte: (field, actual, expected) => actual !== undefined && compareTo(field, actual, expected) >= 0,
+  lt: (field, actual, expected) => actual !== undefined && compareTo(field, actual, expected) < 0,
+  lte: (field, actual, expected) => actual !== undefined && compareTo(field, actual, expected) <= 0,
+  within: (field, actual, expected) => {
+    if (!isDateLike(field)) fail(`"within" works on dates; "${field.name}" is a ${field.type} field`)
+    if (!isRelativeRange(expected)) {
+      fail(`"within" takes one of ${Object.keys(RELATIVE_RANGES).join(', ')}, got ${JSON.stringify(expected)}`)
+    }
+    if (actual === undefined) return false
+    const [first, last] = resolveRange(expected, localToday())
+    const day = localMoment(field, actual).slice(0, 10)
+    return day >= first && day <= last
+  },
+  empty: (_field, actual, expected) => (actual === undefined) === (expected === true)
+}
+
+/** The records of a table a --where picks out. */
+function selectRecords(project, table, raw) {
+  const where = parseJsonArg(raw, '--where')
+  if (typeof where !== 'object' || where === null || Array.isArray(where)) {
+    fail('--where must be a JSON object keyed by field name')
+  }
+  const rules = Object.entries(where).flatMap(([name, expected]) => {
+    const field = resolveField(table, name)
+    if (typeof expected !== 'object' || expected === null || Array.isArray(expected)) {
+      return [
+        {
+          field,
+          test: (actual) => {
+            if (expected === null) return actual === undefined
+            return Array.isArray(actual) ? actual.includes(expected) : actual === expected
+          }
+        }
+      ]
+    }
+    return Object.entries(expected).map(([operator, operand]) => {
+      if (!Object.hasOwn(WHERE_OPERATORS, operator)) {
+        fail(`Unknown operator "${operator}" for "${field.name}". Operators: ${Object.keys(WHERE_OPERATORS).join(', ')}`)
+      }
+      return { field, test: (actual) => WHERE_OPERATORS[operator](field, actual, operand) }
+    })
   })
+  return table.records.filter((record) => {
+    const { values } = humanize(table, record, project)
+    return rules.every(({ field, test }) => test(values[field.name]))
+  })
+}
+
+/** Sorts by --sort's comma-separated field names, `-` before one reversing it.
+ *  Choices go in the order the field lists them; records without a value go
+ *  last either way. */
+function sortRecords(project, table, records, raw) {
+  const keys = String(raw).split(',').map((part) => part.trim()).filter(Boolean).map((part) => {
+    const named = table.fields.some((f) => f.name.toLowerCase() === part.toLowerCase())
+    const reverse = !named && part.startsWith('-')
+    return { field: resolveField(table, reverse ? part.slice(1) : part), reverse }
+  })
+  if (keys.length === 0) fail('--sort takes field names, e.g. --sort "Due,-Priority"')
+  const rank = (field, record) => {
+    if (field.type === 'select') {
+      const at = field.options?.choices.findIndex((c) => c.id === record.values[field.id]) ?? -1
+      return at === -1 ? undefined : at
+    }
+    if (field.type === 'checkbox') return record.values[field.id] === true ? 0 : 1
+    const value =
+      isNumberLike(field) || isDateLike(field) || isLinkedField(field.type)
+        ? shownValue(field, record, table, project)
+        : textOf(field, record, project.tables)
+    return value === null || value === '' ? undefined : value
+  }
+  const ranked = records.map((record) => ({
+    record,
+    ranks: keys.map(({ field }) => rank(field, record))
+  }))
+  ranked.sort((a, b) => {
+    for (const [i, { reverse }] of keys.entries()) {
+      const [x, y] = [a.ranks[i], b.ranks[i]]
+      if (x === y) continue
+      if (x === undefined) return 1
+      if (y === undefined) return -1
+      const order = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y))
+      if (order !== 0) return reverse ? -order : order
+    }
+    return 0
+  })
+  return ranked.map(({ record }) => record)
 }
 
 // ---------------------------------------------------------------------------
 // Schema helpers
 // ---------------------------------------------------------------------------
 
-function buildField(name, type, choiceNames = [], relation, dateFormat) {
+function buildField(name, type, choiceNames = [], relation, dateFormat, linked) {
   if (!FIELD_TYPES.includes(type)) {
     fail(`Unknown field type "${type}". Valid types: ${FIELD_TYPES.join(', ')}`)
   }
@@ -448,7 +631,8 @@ function buildField(name, type, choiceNames = [], relation, dateFormat) {
     fail(`Unknown date format "${dateFormat}". Valid formats: ${DATE_FORMATS.join(', ')}`)
   }
   const field = { id: uuid(), name, type }
-  if (isComputedField(type)) field.dateFormat = dateFormat ?? DATE_FORMATS[0]
+  if (isTimestampField(type)) field.dateFormat = dateFormat ?? DATE_FORMATS[0]
+  if (isLinkedField(type)) field.linked = linked
   if (type === 'select' || type === 'multiSelect') {
     field.options = {
       choices: choiceNames.map((n, i) => ({ id: uuid(), name: n, color: CHOICE_COLORS[i % CHOICE_COLORS.length] }))
@@ -464,6 +648,51 @@ function assertFieldNameFree(table, name) {
   }
 }
 
+/** What a lookup or rollup reads, by name; null for a part that's been deleted. */
+function linkedSchema(project, table, field) {
+  const relation = table.fields.find((f) => f.id === field.linked?.relationFieldId)
+  const target = relation && linkedTable(project, relation)
+  const aggregate = field.linked?.aggregate ?? 'count'
+  return {
+    through: relation?.name ?? null,
+    ...(field.type === 'rollup' ? { aggregate } : {}),
+    ...(field.type === 'lookup' || aggregate !== 'count'
+      ? { field: target?.fields.find((f) => f.id === field.linked?.fieldId)?.name ?? null }
+      : {})
+  }
+}
+
+/** The `linked` part of a new lookup or rollup, from the names given for it. */
+function linkedOptions(project, table, name, type, { through, field: fieldName, aggregate }) {
+  if (typeof through !== 'string') {
+    fail(`Field "${name}" is a ${type}; name the relation field it reads through with --through <field>`)
+  }
+  const relation = resolveField(table, through)
+  if (relation.type !== 'relation') fail(`"${relation.name}" isn't a relation field, so "${name}" can't read through it`)
+  const target = linkedTable(project, relation)
+  if (!target) fail(`"${relation.name}" links to a table that no longer exists`)
+  if (type === 'rollup') {
+    aggregate ??= 'count'
+    if (!ROLLUP_AGGREGATES.includes(aggregate)) {
+      fail(`Unknown aggregate "${aggregate}". Valid aggregates: ${ROLLUP_AGGREGATES.join(', ')}`)
+    }
+    if (aggregate === 'count') return { relationFieldId: relation.id, aggregate }
+  }
+  if (typeof fieldName !== 'string') fail(`Field "${name}" needs the field of "${target.name}" it reads: --field <name>`)
+  const source = resolveField(target, fieldName)
+  if (type === 'rollup' && !isNumeric(source)) {
+    fail(`A rollup's ${aggregate} needs a number field; "${source.name}" is a ${source.type} field`)
+  }
+  if (type === 'lookup' && !canLookUp(source)) {
+    fail(`A lookup can't show "${source.name}", a ${source.type} field`)
+  }
+  return {
+    relationFieldId: relation.id,
+    fieldId: source.id,
+    ...(type === 'rollup' ? { aggregate } : {})
+  }
+}
+
 function tableSchema(project, table) {
   return {
     id: table.id,
@@ -473,7 +702,7 @@ function tableSchema(project, table) {
       name: f.name,
       type: f.type,
       ...(f.options ? { choices: f.options.choices.map((c) => c.name) } : {}),
-      ...(isComputedField(f.type) ? { dateFormat: f.dateFormat ?? DATE_FORMATS[0] } : {}),
+      ...(isTimestampField(f.type) ? { dateFormat: f.dateFormat ?? DATE_FORMATS[0] } : {}),
       ...(f.type === 'relation'
         ? {
             linkTable: linkedTable(project, f)?.name ?? null,
@@ -482,7 +711,8 @@ function tableSchema(project, table) {
             )?.name ?? null,
             multiple: f.relation?.multiple !== false
           }
-        : {})
+        : {}),
+      ...(isLinkedField(f.type) ? linkedSchema(project, table, f) : {})
     })),
     views: table.views.map((v) => ({ name: v.name, type: v.type }))
   }
@@ -520,6 +750,10 @@ function fieldsFromFlag(raw, project, self) {
   const specs = parseJsonArg(raw, '--fields')
   if (!Array.isArray(specs) || specs.length === 0) fail('--fields must be a non-empty JSON array')
   const scope = { ...project, tables: [...project.tables.filter((t) => t.id !== self.id), self] }
+  const linkedSpec = specs.find((s) => isLinkedField(s.type))
+  if (linkedSpec) {
+    fail(`"${linkedSpec.name}" reads through a relation field, so add it with add-field once the table is there`)
+  }
   const fields = specs.map((s) =>
     buildField(
       String(s.name),
@@ -627,13 +861,26 @@ COMMANDS
                                            in the same project its records link to (may be its
                                            own table), plus --single to allow only one link. Its
                                            paired field is created automatically.
+                                           A lookup or rollup field reads the records linked by
+                                           a relation field of the same table, --through <field>.
+                                           lookup: --field <name> shows that field of theirs.
+                                           rollup: --aggregate ${ROLLUP_AGGREGATES.join('|')}
+                                           (default count); all but count take the number field
+                                           to read with --field <name>.
+  update-field <file.crow> <name> [--rename NEW] [--add-choices "A,B"] [--rename-choice "OLD=NEW"]
+               [--date-format NAME] [--table NAME]
+                                           Rename a field, or change its choices or date format,
+                                           keeping its values. Its type can only be changed in
+                                           the app.
   delete-field <file.crow> <name> [--table NAME]
                                            Remove a field and all its values
-  list-records <file.crow> [--table NAME] [--where JSON] [--limit N] [--offset N]
+  list-records <file.crow> [--table NAME] [--where JSON] [--sort FIELDS] [--limit N] [--offset N]
                                            List records. --where filters by equality on
                                            field-name-keyed values, e.g. '{"Status":"Todo"}'
                                            (multi-select matches if it contains the value,
-                                           null matches empty).
+                                           null matches empty), or by operator: see QUERIES.
+                                           --sort takes field names, "-" before one for
+                                           descending: "Due,-Priority". Empty values go last.
   get-record <file.crow> <record-id> [--table NAME]
                                            Show one record
   add-record <file.crow> <values-json> [--table NAME]
@@ -641,8 +888,30 @@ COMMANDS
                                            pass an array of objects to create several at once.
   update-record <file.crow> <record-id> <values-json> [--table NAME]
                                            Merge values into a record (only listed fields change)
+  update-records <file.crow> <updates-json> [--table NAME]
+                                           Update several records in one write, from an array
+                                           like '[{"id":"3f2a","values":{"Status":"Done"}}]'
+  update-records <file.crow> --where JSON --set JSON [--table NAME]
+                                           Merge the same values into every matching record
   delete-record <file.crow> <record-id> [--table NAME]
                                            Delete a record
+  delete-records <file.crow> <record-id>... [--table NAME]
+                                           Delete several records in one write
+  delete-records <file.crow> --where JSON --yes [--table NAME]
+                                           Delete every matching record (requires --yes)
+
+QUERIES (--where)
+  Every field named has to match. Instead of a value, a field can be given an object of
+  operators, which all have to hold: '{"Due":{"gte":"2026-08-01","lt":"2026-09-01"}}'
+  is, isNot                 equal to the value or not; null means empty
+  in, notIn                 equal to any in an array, or to none
+  contains, notContains     has the text in it, whatever the case
+  gt, gte, lt, lte          numbers and dates only
+  within                    dates only: ${Object.keys(RELATIVE_RANGES).slice(0, 6).join(', ')},
+                            ${Object.keys(RELATIVE_RANGES).slice(6).join(', ')}
+  empty                     true or false
+  Dates are compared by day unless given a time, and can be "today", "tomorrow" or
+  "yesterday": '{"Due":{"lt":"today"},"Status":{"isNot":"Done"}}' is what's overdue.
 
 VALUE FORMATS (per field type, when writing)
   text, url     string
@@ -670,6 +939,9 @@ VALUE FORMATS (per field type, when writing)
                 one is an error. Read back as an ISO instant. --date-format picks how
                 the app displays it: slash (2026/01/30), slashTime, slashTimeZone,
                 dash (2026-01-30), dashTime, dashTimeZone.
+  lookup, rollup
+                read-only — worked out from the linked records. A lookup reads back as
+                text, a rollup as a number.
   attachment    array of local file paths (each copied into the document) —
                 a single path is accepted for one file. Also takes a {url,name}
                 object exactly as read back, which is how you move an existing
@@ -685,9 +957,12 @@ EXAMPLES
   crow add-record tasks.crow '{"Name":"Buy milk","Status":"Todo","Due":"2026-08-10"}'
   crow list-records tasks.crow --where '{"Status":"Todo"}' --limit 20
   crow update-record tasks.crow 3f2a '{"Status":"Done"}'
+  crow list-records tasks.crow --where '{"Due":{"within":"next7Days"}}' --sort Due
+  crow update-records tasks.crow --where '{"Status":"Doing"}' --set '{"Status":"Done"}'
   crow create-table tasks.crow People --fields '[{"name":"Name","type":"text"}]'
   crow add-record tasks.crow '{"Name":"Ada"}' --table People
   crow add-field tasks.crow Owner relation --link-table People --single
+  crow add-field tasks.crow "Task count" rollup --table People --through Table
   crow add-field tasks.crow Added createdTime --date-format slashTime
   crow add-record tasks.crow '{"Name":"Ship 1.0","Owner":"Ada"}'
 `
@@ -793,11 +1068,56 @@ const commands = {
               inverseFieldId: uuid()
             }
           : undefined
-      const field = buildField(name, type, choices, relation, flags['date-format'])
+      const linked = isLinkedField(type) ? linkedOptions(project, table, name, type, flags) : undefined
+      const field = buildField(name, type, choices, relation, flags['date-format'], linked)
       const before = { ...table, fields: [...table.fields] }
       table.fields.push(field)
       syncRelations(project, before)
       return schemaOf(project, tableById(project, table.id))
+    })
+    output(schema)
+  },
+
+  async 'update-field'({ positional, flags }) {
+    const [ref, name] = positional
+    const usage = 'Usage: update-field <file.crow> <name> [--rename NEW] [--add-choices "A,B"] [--rename-choice "OLD=NEW"] [--date-format NAME] [--table NAME]'
+    const changes = ['rename', 'add-choices', 'rename-choice', 'date-format'].filter((key) => key in flags)
+    if (!ref || !name || changes.length === 0 || changes.some((key) => typeof flags[key] !== 'string')) fail(usage)
+    const schema = await mutateProject(ref, (project) => {
+      const table = resolveTable(project, flags.table)
+      const field = resolveField(table, name)
+      if (flags.rename) {
+        const taken = table.fields.find((f) => f.name.toLowerCase() === flags.rename.toLowerCase())
+        if (taken && taken !== field) assertFieldNameFree(table, flags.rename)
+        field.name = flags.rename
+      }
+      if (flags['add-choices'] || flags['rename-choice']) {
+        if (field.type !== 'select' && field.type !== 'multiSelect') {
+          fail(`"${field.name}" is a ${field.type} field, which has no choices`)
+        }
+        // Renamed first, so a name that frees up can be added in the same go.
+        if (flags['rename-choice']) {
+          const [from, ...rest] = flags['rename-choice'].split('=')
+          const to = rest.join('=').trim()
+          const named = (text) => field.options?.choices.find((c) => c.name.toLowerCase() === text.toLowerCase())
+          const choice = named(from.trim())
+          if (!to) fail(usage)
+          if (!choice) fail(`"${field.name}" has no choice named "${from.trim()}"`)
+          if (named(to) && named(to) !== choice) fail(`"${field.name}" already has a choice named "${to}"`)
+          choice.name = to
+        }
+        for (const choice of (flags['add-choices'] ?? '').split(',').map((c) => c.trim()).filter(Boolean)) {
+          choiceIdFor(field, choice)
+        }
+      }
+      if (flags['date-format']) {
+        if (!isTimestampField(field.type)) fail(`"${field.name}" is a ${field.type} field, which has no date format`)
+        if (!DATE_FORMATS.includes(flags['date-format'])) {
+          fail(`Unknown date format "${flags['date-format']}". Valid formats: ${DATE_FORMATS.join(', ')}`)
+        }
+        field.dateFormat = flags['date-format']
+      }
+      return schemaOf(project, table)
     })
     output(schema)
   },
@@ -815,18 +1135,14 @@ const commands = {
   },
 
   async 'list-records'({ positional, flags }) {
-    const project = await resolveProject(positional[0] ?? fail('Usage: list-records <file.crow> [--table NAME] [--where JSON] [--limit N] [--offset N]'))
+    const project = await resolveProject(positional[0] ?? fail('Usage: list-records <file.crow> [--table NAME] [--where JSON] [--sort FIELDS] [--limit N] [--offset N]'))
     const table = resolveTable(project, flags.table)
-    let records = table.records.map((r) => humanize(table, r, project))
-    if (typeof flags.where === 'string') {
-      const where = parseJsonArg(flags.where, '--where')
-      for (const name of Object.keys(where)) resolveField(table, name)
-      records = records.filter((r) => matchesWhere(r, where))
-    }
+    let records = flags.where === undefined ? table.records : selectRecords(project, table, flags.where)
+    if (flags.sort !== undefined) records = sortRecords(project, table, records, flags.sort === true ? '' : flags.sort)
     const total = records.length
     const offset = flags.offset ? Number(flags.offset) : 0
     const limit = flags.limit ? Number(flags.limit) : Infinity
-    records = records.slice(offset, offset + limit)
+    records = records.slice(offset, offset + limit).map((r) => humanize(table, r, project))
     output({ project: project.name, table: table.name, total, records })
   },
 
@@ -879,6 +1195,69 @@ const commands = {
     await saveProject(project)
     const saved = tableById(project, table.id)
     output(humanize(saved, resolveRecord(saved, record.id), project))
+  },
+
+  async 'update-records'({ positional, flags }) {
+    const [ref, updatesRaw] = positional
+    const byWhere = flags.where !== undefined
+    if (!ref || byWhere === (updatesRaw !== undefined) || (byWhere && typeof flags.set !== 'string')) {
+      fail(`Usage: update-records <file.crow> '[{"id":"3f2a","values":{...}}]' [--table NAME], or update-records <file.crow> --where JSON --set JSON [--table NAME]`)
+    }
+    const project = await resolveProject(ref)
+    const table = resolveTable(project, flags.table)
+    let updates
+    if (byWhere) {
+      const values = parseJsonArg(flags.set, '--set')
+      updates = selectRecords(project, table, flags.where).map((record) => ({ record, values }))
+    } else {
+      const listed = parseJsonArg(updatesRaw, 'Updates')
+      if (!Array.isArray(listed)) fail('Updates must be a JSON array of {"id", "values"} objects')
+      updates = listed.map((update) => {
+        if (typeof update?.id !== 'string') fail('Every update needs an "id"')
+        return { record: resolveRecord(table, update.id), values: update.values }
+      })
+    }
+    if (updates.length === 0) return output({ table: table.name, updated: [] })
+    const before = structuredClone(table)
+    const at = now()
+    for (const { record, values } of updates) {
+      await applyValues(table, record, values, project)
+      record.updatedAt = at
+    }
+    syncRelations(project, before)
+    project.updatedAt = now()
+    await saveProject(project)
+    const saved = tableById(project, table.id)
+    const ids = [...new Set(updates.map(({ record }) => record.id))]
+    output({ table: saved.name, updated: ids.map((id) => humanize(saved, resolveRecord(saved, id), project)) })
+  },
+
+  async 'delete-records'({ positional, flags }) {
+    const [ref, ...refs] = positional
+    const byWhere = flags.where !== undefined
+    if (!ref || byWhere === refs.length > 0) {
+      fail('Usage: delete-records <file.crow> <record-id>... [--table NAME], or delete-records <file.crow> --where JSON --yes [--table NAME]')
+    }
+    const project = await resolveProject(ref)
+    const table = resolveTable(project, flags.table)
+    const records = byWhere
+      ? selectRecords(project, table, flags.where)
+      : refs.map((id) => resolveRecord(table, id))
+    // Ids say exactly which; a query may well match more than was meant.
+    if (byWhere && flags.yes !== true) {
+      fail(`Refusing to delete the ${records.length} records in "${table.name}" that match. Re-run with --yes to confirm.`)
+    }
+    const deleted = records.map((r) => humanize(table, r, project))
+    if (records.length > 0) {
+      const ids = new Set(records.map((r) => r.id))
+      project.tables = patchTable(project, table.id, (t) => ({
+        ...t,
+        records: t.records.filter((r) => !ids.has(r.id))
+      })).tables
+      project.updatedAt = now()
+      await saveProject(project)
+    }
+    output({ table: table.name, deleted })
   },
 
   async 'delete-record'({ positional, flags }) {

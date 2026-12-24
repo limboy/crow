@@ -21,6 +21,7 @@ import {
 import { imageAspectRatioInfo } from '@/lib/imageAspect'
 import { useProjectTables } from '@/lib/relations'
 import * as ops from '@/lib/ops'
+import { useToday } from '@/lib/today'
 import type { TableUpdater } from '@/lib/queries'
 import { useGradualList } from '@/lib/useGradualList'
 import { cn } from '@/lib/utils'
@@ -42,6 +43,7 @@ export function GalleryView({
   // Sorting by a relation field compares the labels of the linked records,
   // which live in a sibling table.
   const tables = useProjectTables()
+  const today = useToday()
   const imageFields = table.fields.filter(isCoverField)
   const coverField = imageFields.find((f) => f.id === config.coverFieldId)
   const [addFieldOpen, setAddFieldOpen] = useState(false)
@@ -66,12 +68,12 @@ export function GalleryView({
   const derived = useMemo(
     () =>
       applySorts(
-        applyFilters(table.records, config.filters, table.fields, config.filterMatch),
+        applyFilters(table.records, config.filters, table.fields, config.filterMatch, today),
         config.sorts,
         table.fields,
         tables
       ),
-    [table.records, table.fields, config.filters, config.filterMatch, config.sorts, tables]
+    [table.records, table.fields, config.filters, config.filterMatch, config.sorts, tables, today]
   )
   const find = useViewFind(derived, cardFields, tables)
   const activeRecordId = find.matches[find.currentIndex]?.recordId

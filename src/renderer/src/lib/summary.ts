@@ -41,6 +41,7 @@ export function summaryOptions(field: Field): SummaryOption[] {
   switch (field.type) {
     case 'number':
     case 'rating':
+    case 'rollup':
       return [...BASIC_SUMMARIES, ...NUMBER_SUMMARIES]
     case 'date':
     case 'createdTime':

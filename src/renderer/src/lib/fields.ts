@@ -10,13 +10,16 @@ import {
   Image as ImageIcon,
   Link2,
   Paperclip,
+  Sigma,
   SquareCheck,
+  SquareArrowOutUpRight,
   Star,
   Tags,
   Video,
   Waypoints,
   type LucideIcon
 } from 'lucide-react'
+import { isLinkedField, withLinkedValues } from '@shared/linkedValues'
 import type {
   AttachmentValue,
   ChoiceColor,
@@ -50,18 +53,35 @@ export const FIELD_TYPES: FieldTypeInfo[] = [
   { type: 'video', label: 'Video', icon: Video },
   { type: 'attachment', label: 'Attachment', icon: Paperclip },
   { type: 'relation', label: 'Link to records', icon: Waypoints },
+  { type: 'lookup', label: 'Lookup', icon: SquareArrowOutUpRight },
+  { type: 'rollup', label: 'Rollup', icon: Sigma },
   { type: 'createdTime', label: 'Created time', icon: CalendarPlus },
   { type: 'lastModifiedTime', label: 'Last modified time', icon: CalendarClock }
 ]
 
-/** Fields the app fills in from the record itself. They have no stored value,
- *  so nothing may edit, paste or import into them. */
-export function isComputedField(type: FieldType): boolean {
+/** Fields that show one of the record's own timestamps. */
+export function isTimestampField(type: FieldType): boolean {
   return type === 'createdTime' || type === 'lastModifiedTime'
 }
 
+/** Fields the app fills in, from the record itself or from the ones it links
+ *  to. They have no stored value, so nothing may edit, paste or import into
+ *  them. */
+export function isComputedField(type: FieldType): boolean {
+  return isTimestampField(type) || isLinkedField(type)
+}
+
+/** The project's tables as views show them, with what lookup and rollup fields
+ *  work out to in place. Only for reading: edits go to the project itself. */
+export function shownTables(tables: Table[]): Table[] {
+  return withLinkedValues(tables, (field, record, all) =>
+    displayValue(field, cellValue(field, record), all)
+  )
+}
+
 /** The value a field reads for a record. Every type but the computed ones
- *  stores it in `values`; those two derive it from the record's timestamps. */
+ *  stores it in `values`. Timestamps come from the record, and `shownTables`
+ *  has already put lookups and rollups where a stored value would be. */
 export function cellValue(field: Field, record: RecordRow): unknown {
   switch (field.type) {
     case 'createdTime':
@@ -251,6 +271,7 @@ export function isEmptyValue(field: Field, value: unknown): boolean {
       return videoFrom(value) === undefined
     case 'number':
     case 'rating':
+    case 'rollup':
       return typeof value !== 'number'
     default:
       return typeof value !== 'string' || value.trim() === ''
@@ -297,7 +318,7 @@ export function fieldDateParts(
   field: Field,
   value: unknown
 ): { date: string; time?: string } | undefined {
-  return isComputedField(field.type) ? timestampParts(value) : dateValueParts(value)
+  return isTimestampField(field.type) ? timestampParts(value) : dateValueParts(value)
 }
 
 export interface DateFormatInfo {
@@ -372,6 +393,9 @@ export function displayValue(field: Field, value: unknown, tables: Table[] = [])
     case 'number':
     case 'rating':
       return String(value)
+    // An average rarely comes out even.
+    case 'rollup':
+      return String(Number((value as number).toFixed(2)))
     case 'attachment':
       return attachmentsFrom(value)
         .map((a) => a.name)
@@ -416,6 +440,7 @@ export function operatorsFor(field: Field): OperatorInfo[] {
   switch (field.type) {
     case 'text':
     case 'url':
+    case 'lookup':
       return [
         { value: 'contains', label: 'contains', needsValue: true },
         { value: 'notContains', label: 'does not contain', needsValue: true },
@@ -425,23 +450,30 @@ export function operatorsFor(field: Field): OperatorInfo[] {
       ]
     case 'number':
     case 'rating':
+    case 'rollup':
       return [
         { value: 'is', label: '=', needsValue: true },
         { value: 'isNot', label: '≠', needsValue: true },
         { value: 'gt', label: '>', needsValue: true },
+        { value: 'gte', label: '≥', needsValue: true },
         { value: 'lt', label: '<', needsValue: true },
+        { value: 'lte', label: '≤', needsValue: true },
         ...isEmptyOps
       ]
     case 'select':
       return [
         { value: 'is', label: 'is', needsValue: true },
         { value: 'isNot', label: 'is not', needsValue: true },
+        { value: 'isAnyOf', label: 'is any of', needsValue: true },
+        { value: 'isNoneOf', label: 'is none of', needsValue: true },
         ...isEmptyOps
       ]
     case 'multiSelect':
       return [
         { value: 'contains', label: 'has', needsValue: true },
         { value: 'notContains', label: 'does not have', needsValue: true },
+        { value: 'isAnyOf', label: 'has any of', needsValue: true },
+        { value: 'isNoneOf', label: 'has none of', needsValue: true },
         ...isEmptyOps
       ]
     case 'date':
@@ -449,8 +481,11 @@ export function operatorsFor(field: Field): OperatorInfo[] {
     case 'lastModifiedTime':
       return [
         { value: 'is', label: 'is', needsValue: true },
-        { value: 'gt', label: 'is after', needsValue: true },
+        { value: 'within', label: 'is within', needsValue: true },
         { value: 'lt', label: 'is before', needsValue: true },
+        { value: 'gt', label: 'is after', needsValue: true },
+        { value: 'lte', label: 'is on or before', needsValue: true },
+        { value: 'gte', label: 'is on or after', needsValue: true },
         ...isEmptyOps
       ]
     case 'checkbox':

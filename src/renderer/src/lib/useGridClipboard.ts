@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import type { Field, RecordRow, Table } from '@shared/types'
 import { cellToText } from './cellText'
 import { isBlankGrid, parseDelimited, serializeDelimited } from './csv'
-import { cellValue } from './fields'
+import { cellValue, linkedRecordIds } from './fields'
 import * as ops from './ops'
 import type { TableUpdater } from './queries'
 import { isTextEntry } from './utils'
@@ -16,6 +16,44 @@ import { isTextEntry } from './utils'
  * and prose with a comma in it belongs in one cell rather than split across two.
  */
 const CLIPBOARD_DELIMITER = '\t'
+
+/** Alongside the text, which records the copied links point at. */
+const LINKS_TYPE = 'application/x-crow-links'
+
+function copyLinks(field: Field, record: RecordRow): ops.CopiedLinks | null {
+  if (field.type !== 'relation' || !field.relation) return null
+  return { tableId: field.relation.tableId, ids: linkedRecordIds(cellValue(field, record)) }
+}
+
+/** What another window put on the clipboard is still just input. */
+function parseLinks(json: string): (ops.CopiedLinks | null)[][] | undefined {
+  try {
+    const grid: unknown = JSON.parse(json)
+    if (!Array.isArray(grid) || !grid.every(Array.isArray)) return undefined
+    return grid.map((row: unknown[]) =>
+      row.map((cell) => {
+        const links = cell as Partial<ops.CopiedLinks> | null
+        return typeof links?.tableId === 'string' && Array.isArray(links.ids)
+          ? { tableId: links.tableId, ids: linkedRecordIds(links.ids) }
+          : null
+      })
+    )
+  } catch {
+    return undefined
+  }
+}
+
+function reportAmbiguous(names: Set<string>): void {
+  if (names.size === 0) return
+  const list = [...names].slice(0, 5).map((name) => `“${name}”`)
+  if (names.size > list.length) list.push(`${names.size - list.length} more`)
+  void window.api.showConfirmDialog({
+    title: 'Some links weren’t pasted',
+    message: 'Some links weren’t pasted',
+    detail: `More than one record goes by ${list.join(', ')}, so Crow can’t tell which was meant. Link ${names.size === 1 ? 'it' : 'them'} by hand instead.`,
+    alert: true
+  })
+}
 
 export interface GridClipboard {
   /** Records in the order the view shows them — copy walks these, and paste
@@ -81,15 +119,19 @@ export function useGridClipboard(clipboard: GridClipboard): void {
         fields.map((field) => cellToText(field, cellValue(field, record), tables))
 
       let grid: string[][]
+      let links: (ops.CopiedLinks | null)[][]
       if (selectedRowIds.size > 0) {
         // Checked rows copy whole, in display order and columns — filtered-out
         // rows aren't on screen, so they aren't part of what was selected.
-        grid = records.filter((r) => selectedRowIds.has(r.id)).map(rowValues)
+        const rows = records.filter((r) => selectedRowIds.has(r.id))
+        grid = rows.map(rowValues)
+        links = rows.map((record) => fields.map((field) => copyLinks(field, record)))
       } else if (selectedCell) {
         const record = records.find((r) => r.id === selectedCell.recordId)
         const field = fields.find((f) => f.id === selectedCell.fieldId)
         if (!record || !field) return
         grid = [[cellToText(field, cellValue(field, record), tables)]]
+        links = [[copyLinks(field, record)]]
       } else {
         return
       }
@@ -98,6 +140,9 @@ export function useGridClipboard(clipboard: GridClipboard): void {
       e.preventDefault()
       e.clipboardData.setData('text/plain', serializeDelimited(grid, CLIPBOARD_DELIMITER))
       e.clipboardData.setData('text/html', htmlTable(grid))
+      if (links.some((row) => row.some((cell) => cell !== null))) {
+        e.clipboardData.setData(LINKS_TYPE, JSON.stringify(links))
+      }
     }
 
     const onPaste = (e: ClipboardEvent): void => {
@@ -109,14 +154,19 @@ export function useGridClipboard(clipboard: GridClipboard): void {
       if (grid.length === 0 || isBlankGrid(grid)) return
 
       e.preventDefault()
+      const links = parseLinks(e.clipboardData?.getData(LINKS_TYPE) ?? '')
+      const ambiguous = new Set<string>()
       update((table) =>
         ops.pasteCells(table, grid, {
           anchor: selectedCell,
           orderedRecordIds: records.map((r) => r.id),
           visibleFieldIds: fields.map((f) => f.id),
-          tables
+          tables,
+          links,
+          ambiguous
         })
       )
+      reportAmbiguous(ambiguous)
     }
 
     document.addEventListener('copy', onCopy)

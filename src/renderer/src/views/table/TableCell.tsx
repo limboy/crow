@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Maximize2 } from 'lucide-react'
 import type { Field, RecordRow } from '@shared/types'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Popover, PopoverContent } from '@/components/ui/popover'
@@ -38,7 +39,8 @@ export function TableCell({
   onSelect,
   onEdit,
   onCommit,
-  onCancel
+  onCancel,
+  onOpenRecord
 }: {
   projectId: string
   field: Field
@@ -55,6 +57,8 @@ export function TableCell({
   onEdit: (seed?: string) => void
   onCommit: (move?: CellMove) => void
   onCancel: () => void
+  /** Puts a button for opening the record on the cell. Given to one per row. */
+  onOpenRecord?: () => void
 }): React.JSX.Element {
   const value = cellValue(field, record)
   const findState = getFindCellState(find, record.id, field.id)
@@ -89,9 +93,13 @@ export function TableCell({
       <div className="absolute inset-0 overflow-hidden">
         <CellContent
           projectId={projectId}
+          recordId={record.id}
           field={field}
           value={value}
           onChange={setValue}
+          onCreateChoice={(name) =>
+            update((p) => ops.pickNewChoice(p, record.id, field.id, name))
+          }
           lineClamp={heightInfo.lineClamp}
           audioPlayback={audioPlayback}
           selected={selected}
@@ -103,15 +111,30 @@ export function TableCell({
           onCancel={onCancel}
         />
       </div>
+      {onOpenRecord && !editing && (
+        <button
+          type="button"
+          title="Open record (Space)"
+          aria-label="Open record"
+          // Space does this from the grid, so it needn't be a tab stop per row.
+          tabIndex={-1}
+          className="absolute top-1 right-1 hidden size-6 items-center justify-center rounded-md border bg-background text-muted-foreground shadow-xs group-hover/row:flex hover:text-foreground"
+          onClick={onOpenRecord}
+        >
+          <Maximize2 className="size-3" />
+        </button>
+      )}
     </td>
   )
 }
 
 function CellContent({
   projectId,
+  recordId,
   field,
   value,
   onChange,
+  onCreateChoice,
   lineClamp,
   audioPlayback,
   selected,
@@ -123,9 +146,11 @@ function CellContent({
   onCancel
 }: {
   projectId: string
+  recordId: string
   field: Field
   value: unknown
   onChange: (value: unknown) => void
+  onCreateChoice: (name: string) => void
   lineClamp: number
   audioPlayback?: AudioPlayback
   selected: boolean
@@ -281,6 +306,7 @@ function CellContent({
             <RelationEditor
               field={field}
               value={value}
+              recordId={recordId}
               onChange={onChange}
               onDone={() => onCommit()}
             />
@@ -290,6 +316,7 @@ function CellContent({
               value={value}
               multi={field.type === 'multiSelect'}
               onChange={onChange}
+              onCreate={onCreateChoice}
               onDone={() => onCommit()}
             />
           )}

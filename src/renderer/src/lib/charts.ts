@@ -15,7 +15,7 @@ import {
   cellValue,
   choicesByIds,
   fieldDateParts,
-  isComputedField,
+  isTimestampField,
   linkedRecordIds,
   recordLabel,
   relationTable
@@ -136,14 +136,14 @@ export function canGroupBy(field: Field): boolean {
 
 /** Fields an aggregate other than `count` can read. */
 export function canAggregate(field: Field): boolean {
-  return field.type === 'number' || field.type === 'rating'
+  return field.type === 'number' || field.type === 'rating' || field.type === 'rollup'
 }
 
 /** Whether a grouping field buckets onto a timeline rather than into
  *  categories — which decides the date-grain control, gap filling, and
  *  whether the tail folds into "Other" or is trimmed to the recent end. */
 export function isDateGroupField(field: Field | undefined): boolean {
-  return field !== undefined && (field.type === 'date' || isComputedField(field.type))
+  return field !== undefined && (field.type === 'date' || isTimestampField(field.type))
 }
 
 /** What a chart still needs before it can draw anything, as a sentence for the
@@ -465,13 +465,14 @@ export function chartData(
   /** Which date window to draw: 0 is the most recent one, and each step goes
    *  further back. Used by date groupings and categorical charts with a
    *  separate `pageByFieldId`. */
-  page = 0
+  page = 0,
+  today?: string
 ): ChartData {
   const groupField = fields.find((f) => f.id === spec.groupByFieldId)
   const valueField = fields.find((f) => f.id === spec.valueFieldId)
   if (chartIssue(spec, fields)) return EMPTY_DATA
 
-  records = applyFilters(records, spec.filters ?? [], fields, spec.filterMatch ?? 'all')
+  records = applyFilters(records, spec.filters ?? [], fields, spec.filterMatch ?? 'all', today)
   const grain = spec.dateGrain ?? 'month'
   const chronological = isDateGroupField(groupField)
   const requestedPageField = fields.find((f) => f.id === spec.pageByFieldId)

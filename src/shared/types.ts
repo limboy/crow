@@ -14,6 +14,8 @@ export type FieldType =
   | 'attachment'
   | 'createdTime'
   | 'lastModifiedTime'
+  | 'lookup'
+  | 'rollup'
 
 /** How a `createdTime`/`lastModifiedTime` field renders its timestamp. The
  *  zoned forms append the computer's current UTC offset, e.g. `(GMT+8)`. */
@@ -54,6 +56,20 @@ export interface RelationOptions {
   inverseFieldId: string
 }
 
+/** What a `rollup` field makes of the linked records: how many there are, or
+ *  one number out of a number field of theirs. */
+export type RollupAggregate = 'count' | 'sum' | 'average' | 'min' | 'max'
+
+/** What a `lookup` or `rollup` field reads, and through which link. */
+export interface LinkedOptions {
+  /** A `relation` field of the same table. */
+  relationFieldId: string
+  /** A field of the table that links to. Unused by a rollup that counts. */
+  fieldId?: string
+  /** Only on a `rollup`; unset counts. */
+  aggregate?: RollupAggregate
+}
+
 export interface Field {
   id: string
   name: string
@@ -63,6 +79,8 @@ export interface Field {
   }
   /** Only on `relation` fields: which table this one links to. */
   relation?: RelationOptions
+  /** Only on `lookup` and `rollup` fields. See shared/linkedValues.ts. */
+  linked?: LinkedOptions
   /** Only on `createdTime`/`lastModifiedTime` fields: how the timestamp
    *  renders; unset shows `yyyy/MM/dd`. */
   dateFormat?: DateFormat
@@ -124,11 +142,20 @@ export type FilterOperator =
   | 'isNotEmpty'
   | 'gt'
   | 'lt'
+  | 'gte'
+  | 'lte'
+  /** Date fields: the day falls in a span named relative to today. */
+  | 'within'
+  /** Select fields: `value` is an array of choice ids. */
+  | 'isAnyOf'
+  | 'isNoneOf'
 
 export interface FilterRule {
   id: string
   fieldId: string
   operator: FilterOperator
+  /** What to compare with. A date may be given relative to today rather than
+   *  outright — see shared/relativeDates.ts. */
   value?: unknown
 }
 

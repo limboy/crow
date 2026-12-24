@@ -53,13 +53,14 @@ import {
   displayValue,
   fieldDateParts,
   fieldTypeInfo,
-  isComputedField,
+  isTimestampField,
   isCoverField,
   isEmptyValue
 } from '@/lib/fields'
 import { imageAspectRatioInfo } from '@/lib/imageAspect'
 import { useProjectTables } from '@/lib/relations'
 import * as ops from '@/lib/ops'
+import { useToday } from '@/lib/today'
 import type { TableUpdater } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 
@@ -84,7 +85,7 @@ const DATE_SOURCE_TYPES: Field['type'][] = ['date', 'createdTime', 'lastModified
  */
 function eventTimeLabel(field: Field | undefined, time: string | undefined): string | undefined {
   if (!field || !time) return undefined
-  if (isComputedField(field.type)) {
+  if (isTimestampField(field.type)) {
     return dateFormatInfo(field.dateFormat).hasTime ? time : undefined
   }
   // A `date` cell has no format of its own, so its time keeps the locale-ish
@@ -109,6 +110,7 @@ export function CalendarView({
   // Sorting by a relation field compares the labels of the linked records,
   // which live in a sibling table.
   const tables = useProjectTables()
+  const today = useToday()
   const dateFields = table.fields.filter((field) => field.type === 'date')
   const dateSources = table.fields.filter((field) => DATE_SOURCE_TYPES.includes(field.type))
   const dateSource =
@@ -128,7 +130,7 @@ export function CalendarView({
   )
 
   const derived = applySorts(
-    applyFilters(table.records, config.filters, table.fields, config.filterMatch),
+    applyFilters(table.records, config.filters, table.fields, config.filterMatch, today),
     config.sorts,
     table.fields,
     tables

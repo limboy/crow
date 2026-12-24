@@ -1,5 +1,14 @@
 import { ListFilter, Plus, X } from 'lucide-react'
-import type { Field, FilterMatch, FilterRule } from '@shared/types'
+import {
+  isRelativeDay,
+  isRelativeRange,
+  localToday,
+  RELATIVE_DAYS,
+  RELATIVE_RANGES
+} from '@shared/relativeDates'
+import type { Field, FilterMatch, FilterOperator, FilterRule } from '@shared/types'
+import { ChoiceBadge } from '@/components/ChoiceBadge'
+import { SelectEditor } from '@/components/editors/SelectEditor'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -11,7 +20,7 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { fieldTypeInfo, operatorsFor, RATING_MAX, recordLabel } from '@/lib/fields'
+import { choicesByIds, fieldTypeInfo, operatorsFor, RATING_MAX, recordLabel } from '@/lib/fields'
 import { useRelationTable } from '@/lib/relations'
 import { ToolbarButton } from './ToolbarButton'
 
@@ -57,7 +66,7 @@ export function FilterPopover({
           />
         }
       />
-      <PopoverContent className="w-[440px] p-3" align="start">
+      <PopoverContent className="w-[500px] p-3" align="start">
         {filters.length === 0 ? (
           <p className="mb-2 text-sm text-muted-foreground">No filters applied.</p>
         ) : (
@@ -129,7 +138,7 @@ function FilterRuleRow({
   const operatorItems = Object.fromEntries(operators.map((op) => [op.value, op.label]))
 
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex items-start gap-1.5">
       <Select
         items={fieldItems}
         value={field.id}
@@ -158,7 +167,10 @@ function FilterRuleRow({
       <Select
         items={operatorItems}
         value={operator.value}
-        onValueChange={(op) => onPatch({ operator: op as FilterRule['operator'] })}
+        onValueChange={(op) => {
+          const next = op as FilterOperator
+          onPatch({ operator: next, value: valueForOperator(next, rule.value) })
+        }}
       >
         <SelectTrigger size="sm" className="w-36 shrink-0">
           <SelectValue />
@@ -174,7 +186,12 @@ function FilterRuleRow({
 
       <div className="min-w-0 flex-1">
         {operator.needsValue && (
-          <FilterValueInput field={field} value={rule.value} onChange={(value) => onPatch({ value })} />
+          <FilterValueInput
+            field={field}
+            operator={operator.value}
+            value={rule.value}
+            onChange={(value) => onPatch({ value })}
+          />
         )}
       </div>
 
@@ -190,18 +207,33 @@ function FilterRuleRow({
   )
 }
 
+/** Carries a rule's value over to another operator, as far as it makes sense
+ *  there: one choice becomes a list of one, but a day isn't a span of days. */
+function valueForOperator(operator: FilterOperator, value: unknown): unknown {
+  if (operator === 'isAnyOf' || operator === 'isNoneOf') {
+    return Array.isArray(value) || value === undefined ? value : [value]
+  }
+  const single: unknown = Array.isArray(value) ? value[0] : value
+  return (operator === 'within') === isRelativeRange(single) ? single : undefined
+}
+
 function FilterValueInput({
   field,
+  operator,
   value,
   onChange
 }: {
   field: Field
+  operator: FilterOperator
   value: unknown
   onChange: (value: unknown) => void
 }): React.JSX.Element | null {
   switch (field.type) {
     case 'select':
     case 'multiSelect': {
+      if (operator === 'isAnyOf' || operator === 'isNoneOf') {
+        return <ChoicesFilterValue field={field} value={value} onChange={onChange} />
+      }
       const choices = field.options?.choices ?? []
       const choiceItems = Object.fromEntries(choices.map((c) => [c.id, c.name]))
       return (
@@ -230,15 +262,28 @@ function FilterValueInput({
     case 'date':
     case 'createdTime':
     case 'lastModifiedTime':
-      return (
-        <Input
-          type="date"
-          className="h-8 text-sm"
-          value={typeof value === 'string' ? value : ''}
-          onChange={(e) => onChange(e.target.value)}
-        />
+      return operator === 'within' ? (
+        <Select
+          items={RELATIVE_RANGES}
+          value={isRelativeRange(value) ? value : ''}
+          onValueChange={(v) => onChange(v)}
+        >
+          <SelectTrigger size="sm" className="w-full">
+            <SelectValue placeholder="Period…" />
+          </SelectTrigger>
+          <SelectContent>
+            {Object.entries(RELATIVE_RANGES).map(([range, label]) => (
+              <SelectItem key={range} value={range}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      ) : (
+        <DayFilterValue value={value} onChange={onChange} />
       )
     case 'number':
+    case 'rollup':
       return (
         <Input
           type="number"
@@ -276,6 +321,83 @@ function FilterValueInput({
         />
       )
   }
+}
+
+const EXACT_DAY = 'exact'
+
+/** A day relative to today, which keeps up as time passes, or a fixed one. */
+function DayFilterValue({
+  value,
+  onChange
+}: {
+  value: unknown
+  onChange: (value: unknown) => void
+}): React.JSX.Element {
+  const exact = typeof value === 'string' && value !== '' && !isRelativeDay(value)
+  return (
+    <div className="flex flex-col gap-1">
+      <Select
+        items={{ ...RELATIVE_DAYS, [EXACT_DAY]: 'Exact date' }}
+        value={isRelativeDay(value) ? value : exact ? EXACT_DAY : ''}
+        onValueChange={(v) => onChange(v === EXACT_DAY ? localToday() : v)}
+      >
+        <SelectTrigger size="sm" className="w-full">
+          <SelectValue placeholder="Day…" />
+        </SelectTrigger>
+        <SelectContent>
+          {Object.entries(RELATIVE_DAYS).map(([day, label]) => (
+            <SelectItem key={day} value={day}>
+              {label}
+            </SelectItem>
+          ))}
+          <SelectItem value={EXACT_DAY}>Exact date</SelectItem>
+        </SelectContent>
+      </Select>
+      {exact && (
+        <Input
+          type="date"
+          className="h-8 text-sm"
+          value={value}
+          // Emptied halfway through typing one; the day chosen last stands.
+          onChange={(e) => e.target.value && onChange(e.target.value)}
+        />
+      )}
+    </div>
+  )
+}
+
+function ChoicesFilterValue({
+  field,
+  value,
+  onChange
+}: {
+  field: Field
+  value: unknown
+  onChange: (value: unknown) => void
+}): React.JSX.Element {
+  const picked = choicesByIds(field, value)
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <Button variant="outline" size="sm" className="h-auto min-h-8 w-full justify-start py-1 font-normal">
+            {picked.length > 0 ? (
+              <span className="flex min-w-0 flex-wrap gap-1">
+                {picked.map((choice) => (
+                  <ChoiceBadge key={choice.id} choice={choice} />
+                ))}
+              </span>
+            ) : (
+              <span className="text-muted-foreground">Options…</span>
+            )}
+          </Button>
+        }
+      />
+      <PopoverContent className="w-52 p-0" align="start">
+        <SelectEditor field={field} value={value} multi onChange={onChange} />
+      </PopoverContent>
+    </Popover>
+  )
 }
 
 /** Relation rules match on a linked record id, so the value is picked from

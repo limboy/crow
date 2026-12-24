@@ -34,6 +34,7 @@ export function cellToText(field: Field, value: unknown, tables: Table[] = []): 
       return value === true ? 'true' : 'false'
     case 'number':
     case 'rating':
+    case 'rollup':
       return typeof value === 'number' ? String(value) : ''
     case 'select':
       return choiceById(field, value)?.name ?? ''
@@ -114,6 +115,33 @@ function parseNumber(text: string): number | undefined {
 const TRUTHY = new Set(['true', 'yes', 'y', '1', 'x', '✓', 'checked', 'on'])
 const FALSY = new Set(['false', 'no', 'n', '0', '', 'unchecked', 'off'])
 
+/** Whether text reads as a tick or the lack of one, rather than as something
+ *  else a checkbox can't hold. */
+export function isCheckboxText(text: string): boolean {
+  const word = text.trim().toLowerCase()
+  return TRUTHY.has(word) || FALSY.has(word)
+}
+
+/** Record ids by lower-cased label. Tables are never changed in place, so an
+ *  index stays right for as long as its table is around — and pasting a long
+ *  column doesn't walk the linked table once per cell. */
+const labelIndexes = new WeakMap<Table, Map<string, string[]>>()
+
+function recordIdsByLabel(table: Table): Map<string, string[]> {
+  let index = labelIndexes.get(table)
+  if (!index) {
+    index = new Map()
+    for (const record of table.records) {
+      const label = recordLabel(table, record).toLowerCase()
+      const ids = index.get(label)
+      if (ids) ids.push(record.id)
+      else index.set(label, [record.id])
+    }
+    labelIndexes.set(table, index)
+  }
+  return index
+}
+
 function splitList(text: string): string[] {
   return text
     .split(',')
@@ -134,6 +162,9 @@ export interface ParseContext {
   choices: SelectChoice[]
   /** Only relation fields need these, to resolve labels into record ids. */
   tables: Table[]
+  /** Collects labels that more than one record goes by. They aren't linked —
+   *  picking one would be a guess — so the caller can say so. */
+  ambiguous?: Set<string>
 }
 
 /**
@@ -146,8 +177,8 @@ export interface ParseContext {
 export function parseCellText(field: Field, raw: string, ctx: ParseContext): ParsedCell | null {
   const text = raw.trim()
 
-  // Created/modified stamps come from the record itself. Refusing them here is
-  // what keeps a paste or CSV import from writing over one.
+  // Computed fields have nothing to write to. Refusing them here is what keeps
+  // a paste or CSV import from trying.
   if (isComputedField(field.type)) return null
 
   // Checkbox is the one type with no empty state: a blank cell is unchecked.
@@ -189,7 +220,9 @@ export function parseCellText(field: Field, raw: string, ctx: ParseContext): Par
     case 'multiSelect': {
       const ids: string[] = []
       const newChoices: SelectChoice[] = []
-      for (const name of splitList(text)) {
+      // A choice may have a comma in its own name.
+      const whole = ctx.choices.some((c) => c.name.toLowerCase() === text.toLowerCase())
+      for (const name of whole ? [text] : splitList(text)) {
         const pool = [...ctx.choices, ...newChoices]
         const existing = pool.find((c) => c.name.toLowerCase() === name.toLowerCase())
         if (existing) {
@@ -209,15 +242,16 @@ export function parseCellText(field: Field, raw: string, ctx: ParseContext): Par
     case 'relation': {
       const target = relationTable(field, ctx.tables)
       if (!target) return null
+      const index = recordIdsByLabel(target)
       const ids: string[] = []
-      for (const label of splitList(text)) {
-        const match = target.records.find(
-          (record) => recordLabel(target, record).toLowerCase() === label.toLowerCase()
-        )
+      // So may a record: `Lovelace, Ada` is one link, not two.
+      for (const label of index.has(text.toLowerCase()) ? [text] : splitList(text)) {
         // Links are only ever made to records that already exist; a label that
         // matches nothing is skipped rather than inventing a row in the other
         // table.
-        if (match && !ids.includes(match.id)) ids.push(match.id)
+        const matches = index.get(label.toLowerCase()) ?? []
+        if (matches.length > 1) ctx.ambiguous?.add(label)
+        else if (matches.length === 1 && !ids.includes(matches[0])) ids.push(matches[0])
       }
       if (ids.length === 0) return null
       return { value: field.relation?.multiple ? ids : ids.slice(0, 1) }
@@ -237,6 +271,8 @@ export function parseCellText(field: Field, raw: string, ctx: ParseContext): Par
       return null
     case 'createdTime':
     case 'lastModifiedTime':
+    case 'lookup':
+    case 'rollup':
       return null
   }
 }

@@ -7,10 +7,10 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { choiceById, choicesByIds, displayValue, linkedRecords, recordLabel } from '@/lib/fields'
-import { useProjectTables, useRelationTable } from '@/lib/relations'
+import { useProjectTables, useRecordActions, useRelationTable } from '@/lib/relations'
 import { ChoiceBadge } from '@/components/ChoiceBadge'
 import { RatingStars } from '@/components/RatingStars'
-import { RecordBadge } from '@/components/RecordBadge'
+import { RecordBadge, RecordLink } from '@/components/RecordBadge'
 import { AttachmentEditor } from './AttachmentEditor'
 import { AudioEditor } from './AudioEditor'
 import { DateEditor } from './DateEditor'
@@ -24,13 +24,19 @@ export function ValueEditor({
   projectId,
   field,
   value,
+  recordId,
   onChange,
+  onCreateChoice,
   imageAspectRatio
 }: {
   projectId: string
   field: Field
   value: unknown
+  /** The record being edited; left out when the value isn't one record's. */
+  recordId?: string
   onChange: (value: unknown) => void
+  /** Adds an option to a select field and picks it. */
+  onCreateChoice?: (name: string) => void
   /** Aspect ratio to crop this field's preview to, when it's the image field
    *  a view features as a cover/thumbnail. */
   imageAspectRatio?: ImageAspectRatio
@@ -73,9 +79,23 @@ export function ValueEditor({
       return <DateValueEditor field={field} value={value} onChange={onChange} />
     case 'select':
     case 'multiSelect':
-      return <SelectValueEditor field={field} value={value} onChange={onChange} />
+      return (
+        <SelectValueEditor
+          field={field}
+          value={value}
+          onChange={onChange}
+          onCreate={onCreateChoice}
+        />
+      )
     case 'relation':
-      return <RelationValueEditor field={field} value={value} onChange={onChange} />
+      return (
+        <RelationValueEditor
+          field={field}
+          value={value}
+          recordId={recordId}
+          onChange={onChange}
+        />
+      )
     case 'image':
       return (
         <ImageEditor
@@ -108,12 +128,14 @@ export function ValueEditor({
           />
         </div>
       )
-    // Kept by the record, not the user: shown as plain text with no control.
+    // Not the user's to change: shown as plain text with no control.
     case 'createdTime':
     case 'lastModifiedTime':
+    case 'lookup':
+    case 'rollup':
       return (
-        <div className="flex h-9 items-center text-sm text-muted-foreground">
-          {displayValue(field, value)}
+        <div className="flex min-h-9 items-center text-sm text-muted-foreground">
+          {displayValue(field, value) || '—'}
         </div>
       )
   }
@@ -150,43 +172,78 @@ function DateValueEditor({
 function RelationValueEditor({
   field,
   value,
+  recordId,
   onChange
 }: {
   field: Field
   value: unknown
+  recordId?: string
   onChange: (value: unknown) => void
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const tables = useProjectTables()
+  const actions = useRecordActions()
   const target = useRelationTable(field)
   const records = linkedRecords(field, value, tables)
+  // Linked records open when clicked, which leaves changing the links to a
+  // button beside them. With none there's nothing to open, and the whole box
+  // is that button — as it is where there's no one record to be linked from.
+  const opens = target !== undefined && actions !== null && recordId !== undefined
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        render={
-          <Button variant="outline" className="min-h-9 w-full justify-between font-normal">
-            <span className="flex min-w-0 flex-wrap items-center gap-1">
-              {target === undefined ? (
-                <span className="text-muted-foreground">Linked table missing</span>
-              ) : records.length > 0 ? (
-                records.map((record) => (
-                  <RecordBadge key={record.id} label={recordLabel(target, record)} />
-                ))
-              ) : (
-                <span className="text-muted-foreground">
-                  {field.relation?.multiple ? 'Link records' : 'Link a record'}
-                </span>
-              )}
-            </span>
-            <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" />
-          </Button>
-        }
-      />
-      <PopoverContent className="w-64 p-0" align="start">
+      {opens && records.length > 0 ? (
+        <div className="flex min-h-9 w-full items-start gap-1 rounded-md border py-1.5 pr-1 pl-2">
+          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+            {records.map((record) => (
+              <RecordLink
+                key={record.id}
+                label={recordLabel(target, record)}
+                onOpen={() => actions.openRecord({ tableId: target.id, recordId: record.id })}
+              />
+            ))}
+          </span>
+          <PopoverTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-6 shrink-0 text-muted-foreground"
+                title="Change links"
+                aria-label={`Change ${field.name}`}
+              >
+                <ChevronsUpDown className="size-4" />
+              </Button>
+            }
+          />
+        </div>
+      ) : (
+        <PopoverTrigger
+          render={
+            <Button variant="outline" className="min-h-9 w-full justify-between font-normal">
+              <span className="flex min-w-0 flex-wrap items-center gap-1">
+                {target === undefined ? (
+                  <span className="text-muted-foreground">Linked table missing</span>
+                ) : records.length > 0 ? (
+                  records.map((record) => (
+                    <RecordBadge key={record.id} label={recordLabel(target, record)} />
+                  ))
+                ) : (
+                  <span className="text-muted-foreground">
+                    {field.relation?.multiple ? 'Link records' : 'Link a record'}
+                  </span>
+                )}
+              </span>
+              <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" />
+            </Button>
+          }
+        />
+      )}
+      <PopoverContent className="w-64 p-0" align="end">
         <RelationEditor
           field={field}
           value={value}
+          recordId={recordId}
           onChange={onChange}
           onDone={() => setOpen(false)}
         />
@@ -198,11 +255,13 @@ function RelationValueEditor({
 function SelectValueEditor({
   field,
   value,
-  onChange
+  onChange,
+  onCreate
 }: {
   field: Field
   value: unknown
   onChange: (value: unknown) => void
+  onCreate?: (name: string) => void
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const multi = field.type === 'multiSelect'
@@ -237,6 +296,7 @@ function SelectValueEditor({
           value={value}
           multi={multi}
           onChange={onChange}
+          onCreate={onCreate}
           onDone={() => setOpen(false)}
         />
       </PopoverContent>

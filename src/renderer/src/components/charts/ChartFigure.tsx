@@ -12,6 +12,7 @@ import {
   formatCompactValue,
   type ChartBucket
 } from '@/lib/charts'
+import { useToday } from '@/lib/today'
 import { BarChart } from './BarChart'
 import { ColumnChart } from './ColumnChart'
 import { DonutChart } from './DonutChart'
@@ -57,9 +58,10 @@ export function ChartFigure({
   const [page, setPage] = useState(0)
   // Walks every record the view shows, so it stays off the path of renders that
   // only opened a menu or moved a tile.
+  const today = useToday()
   const data = useMemo(
-    () => chartData(spec, fields, records, tables, page),
-    [spec, fields, records, tables, page]
+    () => chartData(spec, fields, records, tables, page, today),
+    [spec, fields, records, tables, page, today]
   )
   const issue = chartIssue(spec, fields)
   const measure = chartMeasureLabel(spec, fields)

@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { Plus } from 'lucide-react'
 import type { Field } from '@shared/types'
 import {
   Command,
@@ -20,15 +22,25 @@ export function SelectEditor({
   value,
   multi,
   onChange,
+  onCreate,
   onDone
 }: {
   field: Field
   value: unknown
   multi: boolean
   onChange: (value: unknown) => void
+  /** Adds a choice by this name and picks it; without it, only the field
+   *  dialog can add one. */
+  onCreate?: (name: string) => void
   onDone?: () => void
 }): React.JSX.Element {
+  const [search, setSearch] = useState('')
   const choices = field.options?.choices ?? []
+  const newName = search.trim()
+  const canCreate =
+    onCreate !== undefined &&
+    newName !== '' &&
+    !choices.some((choice) => choice.name.toLowerCase() === newName.toLowerCase())
   const selectedIds = multi
     ? Array.isArray(value)
       ? (value as string[])
@@ -58,9 +70,13 @@ export function SelectEditor({
     // arrow key, matching the other option menus in the app (where the
     // checkmark alone marks the current value).
     <Command defaultValue="__no_initial_highlight__">
-      <CommandInput placeholder="Search options…" />
+      <CommandInput
+        placeholder={onCreate ? 'Find or add an option…' : 'Search options…'}
+        value={search}
+        onValueChange={setSearch}
+      />
       <CommandList>
-        <CommandEmpty>No options found.</CommandEmpty>
+        {!canCreate && <CommandEmpty>No options found.</CommandEmpty>}
         <CommandGroup>
           {choices.map((choice) => (
             <CommandItem
@@ -74,6 +90,22 @@ export function SelectEditor({
             </CommandItem>
           ))}
         </CommandGroup>
+        {canCreate && (
+          <CommandGroup forceMount>
+            <CommandItem
+              forceMount
+              value="__create__"
+              onSelect={() => {
+                onCreate(newName)
+                setSearch('')
+                if (!multi) onDone?.()
+              }}
+            >
+              <Plus className="text-muted-foreground" />
+              <span className="truncate">Create “{newName}”</span>
+            </CommandItem>
+          </CommandGroup>
+        )}
         {!multi && selectedIds.length > 0 && (
           <>
             <CommandSeparator />

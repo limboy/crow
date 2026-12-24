@@ -222,6 +222,7 @@ function RelationValue({
   if (!target) return null
   return (
     <RelationBadges
+      tableId={target.id}
       records={linkedRecords(field, value, tables).map((record) => ({
         id: record.id,
         label: recordLabel(target, record)

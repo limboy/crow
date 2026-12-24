@@ -17,14 +17,17 @@ import { ChoiceBadge } from '@/components/ChoiceBadge'
 import { FieldDialog } from '@/components/FieldDialog'
 import { SummaryBar } from '@/components/SummaryBar'
 import { useViewFind, ViewFindControl } from '@/components/ViewFind'
+import { BulkEditPopover } from '@/components/toolbar/BulkEditPopover'
 import { FieldsPopover } from '@/components/toolbar/FieldsPopover'
 import { FilterPopover } from '@/components/toolbar/FilterPopover'
 import { SortPopover } from '@/components/toolbar/SortPopover'
 import { GroupSelect } from '@/components/toolbar/GroupSelect'
 import { RowHeightSelect } from '@/components/toolbar/RowHeightSelect'
 import { applyFilters, applySorts, groupRecords, type RecordGroup } from '@/lib/derive'
-import { isEmptyValue } from '@/lib/fields'
+import { changeField } from '@/lib/convert'
+import { fieldTypeInfo, isComputedField, isEmptyValue } from '@/lib/fields'
 import * as ops from '@/lib/ops'
+import { useToday } from '@/lib/today'
 import { useProjectTables } from '@/lib/relations'
 import type { TableUpdater } from '@/lib/queries'
 import { rowHeightInfo } from '@/lib/rowHeight'
@@ -128,6 +131,7 @@ export function TableView({
   // Sorting and grouping by a relation field compares the labels of the
   // linked records, which live in a sibling table.
   const tables = useProjectTables()
+  const today = useToday()
   const [fieldDialog, setFieldDialog] = useState<{ field?: Field; insertIndex?: number } | null>(
     null
   )
@@ -186,12 +190,12 @@ export function TableView({
   const derived = useMemo(
     () =>
       applySorts(
-        applyFilters(table.records, config.filters, table.fields, config.filterMatch),
+        applyFilters(table.records, config.filters, table.fields, config.filterMatch, today),
         config.sorts,
         table.fields,
         tables
       ),
-    [table.records, table.fields, config.filters, config.filterMatch, config.sorts, tables]
+    [table.records, table.fields, config.filters, config.filterMatch, config.sorts, tables, today]
   )
   const groups: RecordGroup[] | null = useMemo(
     () =>
@@ -384,11 +388,6 @@ export function TableView({
       moveCell(selectedCell, event.shiftKey ? 'previous' : 'next')
       return
     }
-    if (event.key === 'Enter') {
-      event.preventDefault()
-      moveCell(selectedCell, event.shiftKey ? 'up' : 'down')
-      return
-    }
     if (event.key === 'Escape') {
       event.preventDefault()
       setSelectedCell(null)
@@ -398,6 +397,31 @@ export function TableView({
     const field = visibleFields.find((candidate) => candidate.id === selectedCell.fieldId)
     const record = displayedRecords.find((candidate) => candidate.id === selectedCell.recordId)
     if (!field || !record) return
+
+    // Enter edits the cell, and once more moves on to the one below. Boxes and
+    // stars have keys of their own and nothing to open, so there it just moves.
+    const editable =
+      !isComputedField(field.type) && field.type !== 'checkbox' && field.type !== 'rating'
+    if (event.key === 'Enter' || event.key === 'F2') {
+      event.preventDefault()
+      if (editable && !event.shiftKey) setEditingCell({ ...selectedCell })
+      else if (event.key === 'Enter') moveCell(selectedCell, event.shiftKey ? 'up' : 'down')
+      return
+    }
+
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      event.preventDefault()
+      if (!isComputedField(field.type)) {
+        update((p) => ops.setRecordsValue(p, [record.id], field.id, undefined))
+      }
+      return
+    }
+
+    if (event.key === ' ' && field.type !== 'checkbox') {
+      event.preventDefault()
+      onOpenRecord(record.id)
+      return
+    }
 
     if (event.key === ' ' && field.type === 'checkbox') {
       event.preventDefault()
@@ -470,8 +494,15 @@ export function TableView({
     })
   }
 
+  /** The checked rows on screen. Ones a filter has since hidden stay checked,
+   *  but nothing acts on rows that can't be seen. */
+  const visibleSelectedIds = (): string[] =>
+    derived.filter((r) => selectedRowIds.has(r.id)).map((r) => r.id)
+  const hiddenSelectedCount = selectedRowIds.size - selectedVisibleCount
+
   const deleteSelectedRows = async (): Promise<void> => {
-    const count = selectedRowIds.size
+    const ids = visibleSelectedIds()
+    const count = ids.length
     const confirmed = await window.api.showConfirmDialog({
       title: `Delete ${count} record${count === 1 ? '' : 's'}?`,
       message: `Delete ${count} record${count === 1 ? '' : 's'}?`,
@@ -481,9 +512,29 @@ export function TableView({
       destructive: true
     })
     if (!confirmed) return
-    update((p) => ops.deleteRecords(p, Array.from(selectedRowIds)))
-    setSelectedRowIds(new Set())
+    update((p) => ops.deleteRecords(p, ids))
     rowSelectionAnchorRef.current = null
+  }
+
+  /** Saves the field dialog, checking first if a new type would lose values. */
+  const submitField = async (field: Field): Promise<void> => {
+    if (!fieldDialog?.field) {
+      update((p) => ops.addField(p, field, fieldDialog?.insertIndex))
+      return
+    }
+    const { lost } = changeField(table, field, tables)
+    if (lost > 0) {
+      const confirmed = await window.api.showConfirmDialog({
+        title: `Change “${field.name}”?`,
+        message: `Change “${field.name}”?`,
+        detail: `${lost} record${lost === 1 ? ' has a value' : 's have values'} here that ${fieldTypeInfo(field.type).label.toLowerCase()} can’t fully hold. What doesn’t fit will be cleared. You can undo this until the document is closed.`,
+        confirmLabel: 'Change Field',
+        cancelLabel: 'Cancel',
+        destructive: true
+      })
+      if (!confirmed) return
+    }
+    update((p) => changeField(p, field, tables).table)
   }
 
   const deleteSingleRecord = async (recordId: string): Promise<void> => {
@@ -643,7 +694,7 @@ export function TableView({
             />
           </div>
         </td>
-        {visibleFields.map((field) => (
+        {visibleFields.map((field, columnIndex) => (
           <TableCell
             key={field.id}
             projectId={projectId}
@@ -692,6 +743,7 @@ export function TableView({
               if (move) moveCell({ recordId: record.id, fieldId: field.id }, move)
             }}
             onCancel={() => setEditingCell(null)}
+            onOpenRecord={columnIndex === 0 ? () => onOpenRecord(record.id) : undefined}
           />
         ))}
         <td />
@@ -729,11 +781,28 @@ export function TableView({
           onChange={(rowHeight) => patchConfig({ rowHeight })}
         />
         <div className="ml-auto flex items-center gap-2">
-          {selectedRowIds.size > 0 && (
+          {selectedVisibleCount > 0 && (
             <>
-              <span className="text-xs text-muted-foreground">
-                {selectedRowIds.size} selected
+              <span
+                className="text-xs text-muted-foreground"
+                title={
+                  hiddenSelectedCount > 0
+                    ? 'Rows hidden by the filter stay as they are.'
+                    : undefined
+                }
+              >
+                {selectedVisibleCount} selected
+                {hiddenSelectedCount > 0 && ` (${hiddenSelectedCount} more hidden)`}
               </span>
+              <BulkEditPopover
+                projectId={projectId}
+                fields={table.fields}
+                count={selectedVisibleCount}
+                onApply={(fieldId, value, mode) => {
+                  const ids = visibleSelectedIds()
+                  update((p) => ops.setRecordsValue(p, ids, fieldId, value, mode))
+                }}
+              />
               <Button
                 variant="destructive"
                 size="sm"
@@ -875,13 +944,8 @@ export function TableView({
         open={fieldDialog !== null}
         onOpenChange={(open) => !open && setFieldDialog(null)}
         field={fieldDialog?.field}
-        onSubmit={(field) =>
-          update((p) =>
-            fieldDialog?.field
-              ? ops.updateField(p, field.id, field)
-              : ops.addField(p, field, fieldDialog?.insertIndex)
-          )
-        }
+        siblings={table.fields}
+        onSubmit={(field) => void submitField(field)}
       />
 
       <AlertDialog

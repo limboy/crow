@@ -55,7 +55,10 @@ struct CrowPreview {
   static func table(_ table: [String: Any], rows: Int, columns: Int) -> Table {
     let fields = (table["fields"] as? [[String: Any]]) ?? []
     let records = (table["records"] as? [[String: Any]]) ?? []
-    let shown = fields.prefix(columns)
+    // Lookups and rollups are worked out by the app and never stored, so their
+    // columns would only ever look empty here.
+    let shown = fields.filter { !["lookup", "rollup"].contains($0["type"] as? String ?? "") }
+      .prefix(columns)
     return Table(
       name: table["name"] as? String ?? "Untitled",
       recordCount: records.count,

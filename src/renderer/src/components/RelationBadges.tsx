@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
-import { RecordBadge } from './RecordBadge'
+import { useRecordActions } from '@/lib/relations'
+import { RecordBadge, RecordLink } from './RecordBadge'
 
 export type LinkedRecordLabel = { id: string; label: string }
 
@@ -26,11 +27,14 @@ const LINES_BY_LINE_CLAMP: Record<number, number> = { 1: 1, 2: 2, 4: 4, 9: 7 }
  */
 export function RelationBadges({
   records,
+  tableId,
   lineClamp = 1,
   clipped = false,
   className
 }: {
   records: LinkedRecordLabel[]
+  /** The table they're in, which is what it takes to open one. */
+  tableId: string
   lineClamp?: number
   /** Whether the container is a fixed-height row that clips its overflow, as
    *  a table cell is — which is what makes it worth counting the lines the
@@ -39,6 +43,8 @@ export function RelationBadges({
   className?: string
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
+  const actions = useRecordActions()
+  const openRecord = (recordId: string): void => actions?.openRecord({ tableId, recordId })
   const lines = LINES_BY_LINE_CLAMP[lineClamp] ?? lineClamp
   // A single-line row can't stack anything: the button shares the line with
   // the badges there, and holds its width while they give theirs up.
@@ -63,6 +69,7 @@ export function RelationBadges({
         <RecordBadge
           key={record.id}
           label={record.label}
+          onOpen={actions ? () => openRecord(record.id) : undefined}
           className={singleLine ? 'min-w-0' : undefined}
         />
       ))}
@@ -90,7 +97,14 @@ export function RelationBadges({
           <PopoverContent align="start" className="max-h-72 w-64 gap-2 overflow-y-auto p-2">
             <span className="flex flex-col items-start gap-1">
               {records.map((record) => (
-                <RecordBadge key={record.id} label={record.label} />
+                <RecordLink
+                  key={record.id}
+                  label={record.label}
+                  onOpen={() => {
+                    setOpen(false)
+                    openRecord(record.id)
+                  }}
+                />
               ))}
             </span>
           </PopoverContent>

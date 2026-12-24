@@ -136,6 +136,19 @@ unique within the table works. Only the **project** id is constrained by the
 | `attachment` | array of `{ url, name, size? }` — `url` must be an `app-attachment:///<projectId>/<file>` url; unlike `image`/`audio` there is no external-url form, because an attachment is handed to the OS to open rather than rendered in the app. `name` is the original file name (the on-disk file name is a generated id, so the record keeps the real name separately); `size` is byte count, when known |
 | `createdTime` | *nothing* — read from the record's own `createdAt` |
 | `lastModifiedTime` | *nothing* — read from the record's own `updatedAt`, falling back to `createdAt` |
+| `lookup` | *nothing* — worked out from the linked records |
+| `rollup` | *nothing* — worked out from the linked records |
+
+A `lookup` or `rollup` field reads the records its table links to, as described
+by its `linked` object. Neither ever appears in a record's `values`:
+
+| Key | Meaning |
+| --- | --- |
+| `relationFieldId` | A `relation` field of the same table: the link to read through |
+| `fieldId` | A field of the linked table. For a `lookup`, any but a file field or another `lookup`/`rollup`; for a `rollup`, a `number` or `rating` field, and not needed when it counts |
+| `aggregate` | `rollup` only: `count` (the default), `sum`, `average`, `min` or `max` |
+
+If either field it names is gone, the field shows nothing.
 
 `createdTime` and `lastModifiedTime` are computed: they never appear in a
 record's `values`, and the app won't let a cell edit, paste or CSV import write
@@ -319,7 +332,7 @@ it. A table with no views opens on an empty state, so include at least one. Each
 | Config key | Views | Notes |
 | --- | --- | --- |
 | `hiddenFieldIds` | all | Required (use `[]`). Field ids to hide. |
-| `filters` | table | `{ id, fieldId, operator, value? }`. Operators: `contains`, `notContains`, `is`, `isNot`, `isEmpty`, `isNotEmpty`, `gt`, `lt` — a rule whose operator doesn't apply to the field's type is ignored. `value` holds a choice id for `select`/`multiSelect`, or a `YYYY-MM-DD` string for dates (an `is` rule includes timed records on that day). |
+| `filters` | table | `{ id, fieldId, operator, value? }`. Operators: `contains`, `notContains`, `is`, `isNot`, `isEmpty`, `isNotEmpty`, `gt`, `lt`, `gte`, `lte`, `within`, `isAnyOf`, `isNoneOf` — a rule whose operator doesn't apply to the field's type is ignored. `value` holds a choice id for `select`/`multiSelect`, or a `YYYY-MM-DD` string for dates (dates are compared by day, so an `is` rule includes timed records on that day). A date can also be `today`, `tomorrow` or `yesterday`. `within` applies to dates and takes `thisWeek`, `nextWeek`, `lastWeek` (weeks start on Monday), `thisMonth`, `nextMonth`, `lastMonth`, `thisYear`, `next7Days`, `next30Days`, `last7Days` or `last30Days`. `isAnyOf` and `isNoneOf` apply to `select`/`multiSelect` and take an array of choice ids. |
 | `sorts` | table | `{ fieldId, direction }` with `direction` of `asc` or `desc`. Applied in order; empty values always sink to the bottom. |
 | `groupByFieldId` | table, kanban | Kanban wants a `select` field — without one the board has nothing to lay out. |
 | `rowHeight` | table | `short` (default), `medium`, `tall`, or `extraTall`. |
@@ -348,7 +361,7 @@ anything merely unset renders a "pick a field" prompt on the card.
 | `name` | no | The card's title. Empty (or absent) titles it from what it measures, e.g. `Records by Status`. |
 | `type` | yes | `metric` (one headline figure), `bar` (horizontal), `column` (vertical), `line` (a trend over a date field), or `donut` (part-to-whole). |
 | `aggregate` | yes | `count`, `sum`, `average`, `median`, `min` or `max`. |
-| `valueFieldId` | for non-`count` | A `number` or `rating` field id. Ignored by `count`. |
+| `valueFieldId` | for non-`count` | A `number`, `rating` or `rollup` field id. Ignored by `count`. |
 | `groupByFieldId` | for non-`metric` | The field whose values become the chart's categories. Any field type but `image`/`audio`/`video`/`attachment`. A `multiSelect` or `relation` field buckets a record once per value it holds, so the buckets can count more records between them than the view shows. |
 | `dateGrain` | no | Only when `groupByFieldId` is a `date`, `createdTime` or `lastModifiedTime` field: `day`, `week` (starting Monday), `month` (the default) or `year`. Periods with no records are still plotted — the gap is real. |
 | `sort` | no | `category` (the field's own order), `valueDesc` or `valueAsc`. Unset sorts a date grouping chronologically and everything else by value, largest first. |

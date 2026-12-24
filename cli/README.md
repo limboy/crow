@@ -47,12 +47,17 @@ custom tool/MCP wrapper or a `CLAUDE.md` / `AGENTS.md` snippet).
 | `rename-table <file.crow> <table> --to <new-name>` | Rename a table |
 | `delete-table <file.crow> <table> --yes` | Delete a table (requires `--yes`) |
 | `add-field <file.crow> <name> <type> [--choices "A,B,C"] [--link-table NAME]` | Add a field |
+| `update-field <file.crow> <name> [--rename NEW] [--add-choices "A,B"] [--rename-choice "OLD=NEW"]` | Rename a field or change its choices |
 | `delete-field <file.crow> <name>` | Remove a field everywhere |
-| `list-records <file.crow> [--where JSON] [--limit N] [--offset N]` | Query records |
+| `list-records <file.crow> [--where JSON] [--sort FIELDS] [--limit N] [--offset N]` | Query records |
 | `get-record <file.crow> <record-id>` | Show one record |
 | `add-record <file.crow> <values-json>` | Create one record (or an array of them) |
 | `update-record <file.crow> <record-id> <values-json>` | Merge values into a record |
+| `update-records <file.crow> <updates-json>` | Update several records in one write |
+| `update-records <file.crow> --where JSON --set JSON` | Merge values into every matching record |
 | `delete-record <file.crow> <record-id>` | Delete a record |
+| `delete-records <file.crow> <record-id>...` | Delete several records in one write |
+| `delete-records <file.crow> --where JSON --yes` | Delete every matching record (requires `--yes`) |
 
 Documents are referenced by file path; record ids accept unique prefixes.
 Record values are keyed by **field name**, with select/multi-select choices
@@ -62,6 +67,20 @@ referenced by **choice name** (unknown choices are created automatically):
 crow add-record tasks.crow '{"Name":"Buy milk","Status":"Todo","Due":"2026-08-10"}'
 crow list-records tasks.crow --where '{"Status":"Todo"}' --limit 20
 crow update-record tasks.crow 3f2a '{"Status":"Done"}'
+```
+
+## Queries
+
+`--where` compares fields by value, or by operator: `is`, `isNot`, `in`,
+`notIn`, `contains`, `notContains`, `gt`, `gte`, `lt`, `lte`, `within` and
+`empty`. Dates can be named relative to today, so a query keeps meaning the
+same thing:
+
+```bash
+# Overdue, most important first
+crow list-records tasks.crow --where '{"Due":{"lt":"today"},"Status":{"isNot":"Done"}}' --sort "-Priority,Due"
+crow list-records tasks.crow --where '{"Due":{"within":"next7Days"}}'
+crow update-records tasks.crow --where '{"Status":"Doing"}' --set '{"Status":"Done"}'
 ```
 
 ## Tables
@@ -92,6 +111,18 @@ crow add-record tasks.crow '{"Name":"Ship 1.0","Owner":"Ada"}'
 Links are written by record id or by the text of the linked record's first
 field (`"Ada"` above), and read back as those names. A `--fields` spec says the
 same thing as `{"name":"Owner","type":"relation","linkTable":"People","multiple":false}`.
+
+## Reading through links
+
+A `lookup` field shows a field of the linked records, and a `rollup` counts
+them or takes the `sum`, `average`, `min` or `max` of a number field. Both are
+worked out when read, never stored, and can't be written to:
+
+```bash
+crow add-field tasks.crow "Open tasks" rollup --table People --through Tasks
+crow add-field tasks.crow Hours rollup --table People --through Tasks --aggregate sum --field Hours
+crow add-field tasks.crow Email lookup --table Tasks --through Owner --field Email
+```
 
 Documents saved before multi-table support are read as a single table named
 after the project; the file itself is upgraded the next time it's written.

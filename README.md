@@ -4,13 +4,16 @@
 
 A lite Airtable-style desktop app built with Electron. It works like a document-based database app: each `.crow` file is one database, holding one or more tables with their own fields, records, and views. Open a file, edit it, and it's saved back to that file.
 
-- **Table view** — show/hide fields, filter rules, multi-sort, group by field, inline cell editing
+- **Table view** — show/hide fields, filter rules, multi-sort, group by field, inline cell editing, editing many rows at once
 - **Kanban view** — group by any single-select field, drag cards between columns
 - **Gallery view** — pick any image field as the card cover
 - **Calendar view** — lay records out by a date field, by month, week or day
 - **Dashboard view** — compose charts from the table's own records: counts, sums and averages as numbers, bars, columns, lines or donuts
-- **Field types** — text, number, single select, multi select, date, checkbox, URL, rating (1–5 stars), image (local file or URL), audio, video, attachment (any files, opened with the OS default app), link to records, created and last modified time
-- **Linked records** — a `relation` field points a table's rows at rows in another table of the same project (Articles → Comments), single or multiple links per cell
+- **Field types** — text, number, single select, multi select, date, checkbox, URL, rating (1–5 stars), image (local file or URL), audio, video, attachment (any files, opened with the OS default app), link to records, lookup and rollup, created and last modified time
+- **Linked records** — a `relation` field points a table's rows at rows in another table of the same project (Articles → Comments), single or multiple links per cell. Open a linked record from wherever it's shown, and go back the way you came
+- **Lookups and rollups** — show a field of the linked records, or count, add up, average or find the smallest or largest of them
+- **Filters that keep up** — dates can be compared with today, tomorrow or yesterday, or fall in this week, next month, the last 30 days
+- **Search** — ⌘K finds tables, views and records across the whole document
 - **Multiple tables** — switch between a document's tables from the header; each keeps its own schema and views
 - **Self-contained files** — a `.crow` file carries its tables, records, views, and every image, audio clip, video and attachment, so it can be copied, backed up, or shared like any other file
 

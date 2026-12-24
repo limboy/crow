@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -41,11 +41,17 @@ import { KanbanView } from '@/views/KanbanView'
 import { GalleryView } from '@/views/GalleryView'
 import { CalendarView } from '@/views/CalendarView'
 import { DashboardView } from '@/views/DashboardView'
+import { shownTables } from '@/lib/fields'
 import * as ops from '@/lib/ops'
 import { detectDelimiter, parseDelimited, serializeDelimited } from '@/lib/csv'
 import { csvRows, tableFromCsv } from '@/lib/csvTable'
 import { applyFilters, applySorts } from '@/lib/derive'
-import { ProjectTablesContext, useProjectTables } from '@/lib/relations'
+import {
+  ProjectTablesContext,
+  RecordActionsContext,
+  useProjectTables,
+  type RecordRef
+} from '@/lib/relations'
 import {
   useAmendProject,
   useProject,
@@ -102,7 +108,17 @@ export default function ProjectPage(): React.JSX.Element {
   // Remembered per table, so switching tables and coming back lands on the
   // view you left rather than resetting to the first one.
   const [activeViewIds, setActiveViewIds] = useState<Record<string, string>>({})
-  const [openRecordId, setOpenRecordId] = useState<string | null>(null)
+  // The record in the panel is the last of these; the ones before it are what
+  // it was opened through, by following links, and what Back returns to.
+  const [openRecords, setOpenRecords] = useState<RecordRef[]>([])
+  const openRecord = useCallback(
+    (ref: RecordRef) => setOpenRecords((prev) => [...prev, ref]),
+    []
+  )
+  const recordActions = useMemo(
+    () => ({ openRecord, updateProject }),
+    [openRecord, updateProject]
+  )
   const { commandOpen, setCommandOpen } = useCommandShortcut()
 
   // The document is named after its file, so Save As renames it.
@@ -113,11 +129,27 @@ export default function ProjectPage(): React.JSX.Element {
 
   // A table/view id left over from another project (or one deleted elsewhere)
   // simply falls back to the first, so the page always has something to show.
-  const tables = project?.tables ?? []
+  // Lookups and rollups are worked out here, once for every view. What gets
+  // edited is still the project underneath.
+  const stored = project?.tables
+  const tables = useMemo(() => shownTables(stored ?? []), [stored])
   const activeTable = tables.find((t) => t.id === activeTableId) ?? tables[0]
   const activeView =
     activeTable?.views.find((v) => v.id === activeViewIds[activeTable.id]) ?? activeTable?.views[0]
   const update = useUpdateTable(id, activeTable?.id ?? '')
+  const activeTableRef = activeTable?.id ?? ''
+  const openFromView = useCallback(
+    (recordId: string) => setOpenRecords([{ tableId: activeTableRef, recordId }]),
+    [activeTableRef]
+  )
+
+  // Records deleted since — here, by undo, or outside — drop out of the trail.
+  const trail = openRecords.filter((ref) =>
+    tables.find((t) => t.id === ref.tableId)?.records.some((r) => r.id === ref.recordId)
+  )
+  const shown = trail.at(-1)
+  const sheetTable = tables.find((t) => t.id === shown?.tableId) ?? activeTable
+  const updateSheet = useUpdateTable(id, sheetTable?.id ?? '')
 
   const selectView = (viewId: string): void =>
     setActiveViewIds((prev) => (activeTable ? { ...prev, [activeTable.id]: viewId } : prev))
@@ -139,101 +171,107 @@ export default function ProjectPage(): React.JSX.Element {
     // Relation cells resolve the records they link to through this — it's the
     // one thing in a view that has to see past its own table.
     <ProjectTablesContext.Provider value={tables}>
-      <div className="flex h-full flex-col">
-        <PageHeader>
-          <span className="shrink-0 px-1 text-sm font-semibold tracking-tight">{project.name}</span>
-          <Separator orientation="vertical" className="mx-1 !h-4" />
-          <TableTabs
-            project={project}
+      <RecordActionsContext.Provider value={recordActions}>
+        <div className="flex h-full flex-col">
+          <PageHeader>
+            <span className="shrink-0 px-1 text-sm font-semibold tracking-tight">{project.name}</span>
+            <Separator orientation="vertical" className="mx-1 !h-4" />
+            <TableTabs
+              project={project}
+              activeTableId={activeTable?.id}
+              onSelect={setActiveTableId}
+              update={updateProject}
+            />
+            <div className="flex-1" />
+            <Separator orientation="vertical" className="mr-1 !h-4" />
+            <HistoryButtons history={history} />
+            <Separator orientation="vertical" className="mx-1 !h-4" />
+          </PageHeader>
+
+          <SaveErrorBanner projectId={id} />
+
+          {activeTable && (
+            <ViewTabs
+              table={activeTable}
+              activeViewId={activeView?.id}
+              onSelect={selectView}
+              update={update}
+            />
+          )}
+
+          <div className="min-h-0 flex-1">
+            <ErrorBoundary key={activeView?.id} message="This view couldn’t be shown.">
+              {activeTable && activeView?.type === 'table' && (
+                <TableView
+                  projectId={project.id}
+                  table={activeTable}
+                  view={activeView}
+                  update={update}
+                  onOpenRecord={openFromView}
+                />
+              )}
+              {activeTable && activeView?.type === 'kanban' && (
+                <KanbanView
+                  table={activeTable}
+                  view={activeView}
+                  update={update}
+                  onOpenRecord={openFromView}
+                />
+              )}
+              {activeTable && activeView?.type === 'gallery' && (
+                <GalleryView
+                  table={activeTable}
+                  view={activeView}
+                  update={update}
+                  onOpenRecord={openFromView}
+                />
+              )}
+              {activeTable && activeView?.type === 'calendar' && (
+                <CalendarView
+                  table={activeTable}
+                  view={activeView}
+                  update={update}
+                  onOpenRecord={openFromView}
+                />
+              )}
+              {activeTable && activeView?.type === 'dashboard' && (
+                <DashboardView
+                  key={activeView.id}
+                  table={activeTable}
+                  view={activeView}
+                  update={update}
+                  onOpenRecord={openFromView}
+                />
+              )}
+            </ErrorBoundary>
+          </div>
+
+          {sheetTable && (
+            <RecordSheet
+              projectId={project.id}
+              table={sheetTable}
+              view={sheetTable === activeTable ? activeView : undefined}
+              recordId={shown?.recordId ?? null}
+              showTable={trail.length > 1 || sheetTable !== activeTable}
+              onBack={trail.length > 1 ? () => setOpenRecords(trail.slice(0, -1)) : undefined}
+              onClose={() => setOpenRecords([])}
+              update={updateSheet}
+            />
+          )}
+
+          <ProjectCommandPalette
+            open={commandOpen}
+            onOpenChange={setCommandOpen}
+            name={project.name}
+            tables={tables}
             activeTableId={activeTable?.id}
-            onSelect={setActiveTableId}
-            update={updateProject}
-          />
-          <div className="flex-1" />
-          <Separator orientation="vertical" className="mr-1 !h-4" />
-          <HistoryButtons history={history} />
-          <Separator orientation="vertical" className="mx-1 !h-4" />
-        </PageHeader>
-
-        <SaveErrorBanner projectId={id} />
-
-        {activeTable && (
-          <ViewTabs
-            table={activeTable}
             activeViewId={activeView?.id}
-            onSelect={selectView}
-            update={update}
+            onSelectTable={setActiveTableId}
+            onSelectView={selectTableView}
+            onOpenRecord={(tableId, recordId) => setOpenRecords([{ tableId, recordId }])}
           />
-        )}
-
-        <div className="min-h-0 flex-1">
-          <ErrorBoundary key={activeView?.id} message="This view couldn’t be shown.">
-            {activeTable && activeView?.type === 'table' && (
-              <TableView
-                projectId={project.id}
-                table={activeTable}
-                view={activeView}
-                update={update}
-                onOpenRecord={setOpenRecordId}
-              />
-            )}
-            {activeTable && activeView?.type === 'kanban' && (
-              <KanbanView
-                table={activeTable}
-                view={activeView}
-                update={update}
-                onOpenRecord={setOpenRecordId}
-              />
-            )}
-            {activeTable && activeView?.type === 'gallery' && (
-              <GalleryView
-                table={activeTable}
-                view={activeView}
-                update={update}
-                onOpenRecord={setOpenRecordId}
-              />
-            )}
-            {activeTable && activeView?.type === 'calendar' && (
-              <CalendarView
-                table={activeTable}
-                view={activeView}
-                update={update}
-                onOpenRecord={setOpenRecordId}
-              />
-            )}
-            {activeTable && activeView?.type === 'dashboard' && (
-              <DashboardView
-                key={activeView.id}
-                table={activeTable}
-                view={activeView}
-                update={update}
-                onOpenRecord={setOpenRecordId}
-              />
-            )}
-          </ErrorBoundary>
         </div>
-
-        {activeTable && (
-          <RecordSheet
-            projectId={project.id}
-            table={activeTable}
-            view={activeView}
-            recordId={openRecordId}
-            onClose={() => setOpenRecordId(null)}
-            update={update}
-          />
-        )}
-
-        <ProjectCommandPalette
-          open={commandOpen}
-          onOpenChange={setCommandOpen}
-          project={project}
-          activeTableId={activeTable?.id}
-          activeViewId={activeView?.id}
-          onSelectTable={setActiveTableId}
-          onSelectView={selectTableView}
-        />
-      </div>
+      </RecordActionsContext.Provider>
     </ProjectTablesContext.Provider>
   )
 }

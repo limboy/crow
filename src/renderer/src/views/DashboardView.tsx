@@ -16,6 +16,7 @@ import { FilterPopover } from '@/components/toolbar/FilterPopover'
 import { applyFilters } from '@/lib/derive'
 import { chartMeasureLabel, chartTitle, chartTypeInfo } from '@/lib/charts'
 import * as ops from '@/lib/ops'
+import { useToday } from '@/lib/today'
 import type { TableUpdater } from '@/lib/queries'
 import { useProjectTables } from '@/lib/relations'
 import { cn } from '@/lib/utils'
@@ -53,14 +54,15 @@ export function DashboardView({
   // Only read to bucket by a relation field, whose labels live in a sibling
   // table.
   const tables = useProjectTables()
+  const today = useToday()
   const [editing, setEditing] = useState<ChartSpec | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
 
   // Every chart's own aggregation memo keys off this array, so it has to be
   // the same array between renders that didn't change the filters.
   const records = useMemo(
-    () => applyFilters(table.records, config.filters, table.fields, config.filterMatch),
-    [table.records, table.fields, config.filters, config.filterMatch]
+    () => applyFilters(table.records, config.filters, table.fields, config.filterMatch, today),
+    [table.records, table.fields, config.filters, config.filterMatch, today]
   )
 
   const patchConfig = (patch: Partial<DashboardViewType['config']>): void => {

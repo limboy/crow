@@ -1,9 +1,9 @@
-import { Trash2 } from 'lucide-react'
+import { ArrowLeft, Trash2 } from 'lucide-react'
 import type { Table, View } from '@shared/types'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { ValueEditor } from '@/components/editors/ValueEditor'
 import { cellValue, displayValue, fieldTypeInfo } from '@/lib/fields'
 import { viewCoverImage } from '@/lib/imageAspect'
@@ -16,6 +16,8 @@ export function RecordSheet({
   table,
   view,
   recordId,
+  showTable = false,
+  onBack,
   onClose,
   update
 }: {
@@ -26,6 +28,11 @@ export function RecordSheet({
    *  so the image isn't cropped differently here than out in the view. */
   view?: View
   recordId: string | null
+  /** Names the table under the title, for a record that isn't from the one
+   *  the view behind is showing. */
+  showTable?: boolean
+  /** Returns to the record this one was opened from, when there is one. */
+  onBack?: () => void
   onClose: () => void
   update: TableUpdater
 }): React.JSX.Element {
@@ -48,12 +55,30 @@ export function RecordSheet({
   return (
     <Sheet open={record !== undefined} onOpenChange={(open) => !open && onClose()}>
       <SheetContent className="w-[420px] gap-0 sm:max-w-[420px]">
-        <SheetHeader className="pb-3">
-          <SheetTitle className="truncate pr-8">{title || 'Untitled record'}</SheetTitle>
+        <SheetHeader className="gap-0.5 pb-3">
+          <div className="flex min-w-0 items-center gap-1.5 pr-8">
+            {onBack && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="-my-1 -ml-1.5 shrink-0 text-muted-foreground"
+                title="Back"
+                onClick={onBack}
+              >
+                <ArrowLeft />
+                <span className="sr-only">Back</span>
+              </Button>
+            )}
+            <SheetTitle className="truncate">{title || 'Untitled record'}</SheetTitle>
+          </div>
+          {showTable && (
+            <SheetDescription className="truncate text-xs">{table.name}</SheetDescription>
+          )}
         </SheetHeader>
         {record && (
           <>
-            <ScrollArea className="min-h-0 flex-1">
+            {/* Keyed so that moving to another record starts at its top. */}
+            <ScrollArea key={record.id} className="min-h-0 flex-1">
               <div className="flex flex-col gap-4 px-4 pt-2 pb-4">
                 {table.fields.map((field) => {
                   const info = fieldTypeInfo(field.type)
@@ -67,6 +92,10 @@ export function RecordSheet({
                         projectId={projectId}
                         field={field}
                         value={cellValue(field, record)}
+                        recordId={record.id}
+                        onCreateChoice={(name) =>
+                          update((p) => ops.pickNewChoice(p, record.id, field.id, name))
+                        }
                         onChange={(value) =>
                           update(
                             (p) => ops.setRecordValue(p, record.id, field.id, value),
@@ -95,7 +124,8 @@ export function RecordSheet({
                 className="text-destructive hover:text-destructive"
                 onClick={() => {
                   update((p) => ops.deleteRecord(p, record.id))
-                  onClose()
+                  if (onBack) onBack()
+                  else onClose()
                 }}
               >
                 <Trash2 data-slot="icon" />

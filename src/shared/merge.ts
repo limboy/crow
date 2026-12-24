@@ -21,6 +21,42 @@ export function mergeProjects(base: Project, mine: Project, theirs: Project): Pr
   return merged === mine ? mine : migrateProject(merged)
 }
 
+/**
+ * Carries a change someone else made — the step from `before` to `after` —
+ * back into an older or newer version of the same project, so that undoing to
+ * it takes back what was done here without also taking back what they did.
+ *
+ * The outside change wins wherever the two overlap: undo is for one's own
+ * edits. Likewise anything it deleted stays deleted, even where the snapshot
+ * has a different version of it. Returns `after` itself when the snapshot has
+ * nothing left to restore.
+ */
+export function rebaseProject(snapshot: Project, before: Project, after: Project): Project {
+  return mergeProjects(before, after, withoutDeleted(snapshot, before, after))
+}
+
+/** The snapshot less whatever went missing between `before` and `after`. */
+function withoutDeleted(snapshot: Project, before: Project, after: Project): Project {
+  const tables = survivors(snapshot.tables, before.tables, after.tables).map((table) => {
+    const old = before.tables.find((t) => t.id === table.id)
+    const now = after.tables.find((t) => t.id === table.id)
+    if (!old || !now) return table
+    return {
+      ...table,
+      fields: survivors(table.fields, old.fields, now.fields),
+      records: survivors(table.records, old.records, now.records),
+      views: survivors(table.views, old.views, now.views)
+    }
+  })
+  return { ...snapshot, tables }
+}
+
+function survivors<T extends Item>(items: T[], before: T[], after: T[]): T[] {
+  const kept = new Set(after.map((item) => item.id))
+  const deleted = new Set(before.map((item) => item.id).filter((id) => !kept.has(id)))
+  return deleted.size === 0 ? items : items.filter((item) => !deleted.has(item.id))
+}
+
 type Item = { id: string }
 type Bag = Record<string, unknown>
 
@@ -29,7 +65,7 @@ function isBag(value: unknown): value is Bag {
 }
 
 /** Deep equality as JSON sees it: a key set to undefined is a missing key. */
-function same(a: unknown, b: unknown): boolean {
+export function same(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true
   if (Array.isArray(a) && Array.isArray(b)) {
     return a.length === b.length && a.every((item, i) => same(item, b[i]))

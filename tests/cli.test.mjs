@@ -148,3 +148,89 @@ test('the bundled copy works on its own', async () => {
   assert.deepEqual(created[0].values, { Name: 'x' })
   assert.equal(existsSync(join(path, 'data.json')), true)
 })
+
+/** Four tasks spread around today, with hours and owners. */
+async function dated() {
+  const { path } = await tasks()
+  const t = ['--table', 'Tasks']
+  await crow('add-field', path, 'Due', 'date', ...t)
+  await crow('add-field', path, 'Hours', 'number', ...t)
+  const day = (offset) => {
+    const d = new Date()
+    d.setDate(d.getDate() + offset)
+    const pad = (n) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  }
+  await crow('delete-records', path, '--where', {}, '--yes', ...t)
+  await crow('add-record', path, [
+    { Title: 'late', Status: 'Todo', Due: day(-1), Hours: 0.1, Owner: 'Ada' },
+    { Title: 'now', Status: 'New', Due: `${day(0)}T10:00`, Hours: 0.2, Owner: 'Ada' },
+    { Title: 'soon', Status: 'Todo', Due: day(1), Hours: 5, Owner: 'Grace' },
+    { Title: 'someday' }
+  ], ...t)
+  const titles = async (...args) =>
+    (await crow('list-records', path, ...t, ...args)).records.map((r) => r.values.Title)
+  return { path, t, titles }
+}
+
+test('records are queried by operator and relative date', async () => {
+  const { path, t, titles } = await dated()
+  const where = (query) => titles('--where', query)
+  assert.deepEqual(await where({ Due: { lt: 'today' } }), ['late'])
+  assert.deepEqual(await where({ due: { is: 'today' } }), ['now'])
+  assert.deepEqual(await where({ Due: { gte: 'today' }, Hours: { lt: 1 } }), ['now'])
+  assert.deepEqual(await where({ Due: { within: 'next7Days' } }), ['now', 'soon'])
+  assert.deepEqual(await where({ Status: { in: ['New', null] } }), ['now', 'someday'])
+  assert.deepEqual(await where({ Title: { contains: 'SO' }, Due: { empty: true } }), ['someday'])
+  assert.deepEqual(await where({ Owner: 'Ada' }), ['late', 'now'])
+  assert.match(await failure('list-records', path, ...t, '--where', { Due: { before: 'today' } }), /Unknown operator/)
+  assert.match(await failure('list-records', path, ...t, '--where', { Title: { gt: 'a' } }), /no order/)
+})
+
+test('records are sorted, with empty values last either way', async () => {
+  const { titles } = await dated()
+  assert.deepEqual(await titles('--sort', 'Due'), ['late', 'now', 'soon', 'someday'])
+  assert.deepEqual(await titles('--sort', '-Due'), ['soon', 'now', 'late', 'someday'])
+  assert.deepEqual(await titles('--sort', 'Status,-Hours', '--limit', '2'), ['soon', 'late'])
+})
+
+test('several records are updated or deleted in one write', async () => {
+  const { path, t, titles } = await dated()
+  const { updated } = await crow('update-records', path, '--where', { Status: 'Todo' }, '--set', { Status: 'Done', Owner: 'Grace' }, ...t)
+  assert.deepEqual(updated.map((r) => [r.values.Title, r.values.Status]), [['late', 'Done'], ['soon', 'Done']])
+  assert.deepEqual(await people(path), { Ada: ['now'], Grace: ['late', 'soon'] })
+  await crow('update-records', path, updated.map((r, i) => ({ id: r.id, values: { Title: `t${i}` } })), ...t)
+  assert.deepEqual(await titles(), ['t0', 'now', 't1', 'someday'])
+  assert.match(await failure('delete-records', path, '--where', { Status: 'Done' }, ...t), /Refusing to delete the 2 records/)
+  await crow('delete-records', path, updated[0].id, updated[1].id, ...t)
+  assert.deepEqual(await titles(), ['now', 'someday'])
+  assert.deepEqual(await people(path), { Ada: ['now'], Grace: [] })
+})
+
+test('a field is renamed and its choices changed without touching values', async () => {
+  const { path, t } = await dated()
+  const { tables } = await crow('update-field', path, 'Status', '--rename', 'State', '--rename-choice', 'Todo=To do', '--add-choices', 'Done,new', ...t)
+  const field = tables[0].fields.find((f) => f.name === 'State')
+  assert.deepEqual(field.choices, ['To do', 'New', 'Done'])
+  const { records } = await crow('list-records', path, ...t)
+  assert.deepEqual(records.map((r) => r.values.State), ['To do', 'New', 'To do', undefined])
+  assert.match(await failure('update-field', path, 'Title', '--rename', 'Due', ...t), /already has a field/)
+})
+
+test('lookups and rollups read the linked records', async () => {
+  const { path, t } = await dated()
+  const p = ['--table', 'People']
+  await crow('add-field', path, 'Count', 'rollup', '--through', 'Tasks', ...p)
+  await crow('add-field', path, 'Total', 'rollup', '--through', 'Tasks', '--aggregate', 'sum', '--field', 'Hours', ...p)
+  await crow('add-field', path, 'States', 'lookup', '--through', 'Tasks', '--field', 'Status', ...p)
+  const { records } = await crow('list-records', path, ...p, '--where', { Total: { lt: 1 } })
+  assert.equal(records.length, 1)
+  const { Count, Total, States } = records[0].values
+  assert.deepEqual([Count, Total, States], [2, 0.3, 'Todo, New'])
+  const stored = JSON.parse(await fs.readFile(join(path, 'data.json'), 'utf-8'))
+  const counted = stored.tables[0].fields.find((f) => f.name === 'Count')
+  assert.ok(stored.tables[0].records.every((r) => !(counted.id in r.values)))
+  assert.match(await failure('update-record', path, records[0].id, { Total: 3 }, ...p), /can't be written/)
+  assert.match(await failure('add-field', path, 'X', 'rollup', '--through', 'Tasks', '--aggregate', 'sum', '--field', 'Title', ...p), /needs a number field/)
+  assert.match(await failure('add-field', path, 'X', 'lookup', '--through', 'Owner', '--field', 'Total', ...t), /can't show/)
+})

@@ -7,6 +7,7 @@ import type {
   SortRule,
   Table
 } from '@shared/types'
+import { isRelativeRange, localToday, resolveDay, resolveRange } from '@shared/relativeDates'
 import {
   cellValue,
   choiceById,
@@ -21,7 +22,7 @@ function fieldMap(fields: Field[]): Map<string, Field> {
   return new Map(fields.map((f) => [f.id, f]))
 }
 
-function matchesRule(record: RecordRow, rule: FilterRule, field: Field): boolean {
+function matchesRule(record: RecordRow, rule: FilterRule, field: Field, today: string): boolean {
   const value = cellValue(field, record)
   const empty = isEmptyValue(field, value)
 
@@ -38,7 +39,13 @@ function matchesRule(record: RecordRow, rule: FilterRule, field: Field): boolean
 
   // Remaining operators need a comparison value; an unset rule matches everything.
   const target = rule.value
-  if (target === undefined || target === null || target === '') return true
+  if (!hasFilterValue(rule)) return true
+
+  if (rule.operator === 'isAnyOf' || rule.operator === 'isNoneOf') {
+    const wanted: unknown[] = Array.isArray(target) ? target : [target]
+    const held: unknown[] = Array.isArray(value) ? value : [value]
+    return held.some((id) => wanted.includes(id)) === (rule.operator === 'isAnyOf')
+  }
 
   switch (field.type) {
     case 'select': {
@@ -56,7 +63,8 @@ function matchesRule(record: RecordRow, rule: FilterRule, field: Field): boolean
       return rule.operator === 'contains' ? has : !has
     }
     case 'number':
-    case 'rating': {
+    case 'rating':
+    case 'rollup': {
       if (typeof value !== 'number') return false
       const num = Number(target)
       if (Number.isNaN(num)) return true
@@ -69,6 +77,10 @@ function matchesRule(record: RecordRow, rule: FilterRule, field: Field): boolean
           return value > num
         case 'lt':
           return value < num
+        case 'gte':
+          return value >= num
+        case 'lte':
+          return value <= num
         default:
           return true
       }
@@ -81,17 +93,26 @@ function matchesRule(record: RecordRow, rule: FilterRule, field: Field): boolean
       // stores, and the shape the filter's date input produces.
       const parts = fieldDateParts(field, value)
       if (!parts) return false
-      const local = parts.time ? `${parts.date}T${parts.time}` : parts.date
-      const target_ = String(target)
+      if (rule.operator === 'within') {
+        if (!isRelativeRange(target)) return true
+        const [first, last] = resolveRange(target, today)
+        return parts.date >= first && parts.date <= last
+      }
+      const day = resolveDay(String(target), today)
+      // The filter UI chooses a day, which takes in timed events on it as well
+      // as all-day values — so one at 10:00 isn't "after" its own day.
+      const local = parts.time && day.length > 10 ? `${parts.date}T${parts.time}` : parts.date
       switch (rule.operator) {
         case 'is':
-          // The filter UI chooses a day. It should include timed events on
-          // that day as well as all-day values.
-          return target_.length === 10 ? parts.date === target_ : local === target_
+          return local === day
         case 'gt':
-          return local > target_
+          return local > day
         case 'lt':
-          return local < target_
+          return local < day
+        case 'gte':
+          return local >= day
+        case 'lte':
+          return local <= day
         default:
           return true
       }
@@ -115,11 +136,20 @@ function matchesRule(record: RecordRow, rule: FilterRule, field: Field): boolean
   }
 }
 
+/** Whether a rule has been given something to compare with yet. */
+function hasFilterValue({ value }: FilterRule): boolean {
+  if (Array.isArray(value)) return value.length > 0
+  return value !== undefined && value !== null && value !== ''
+}
+
+/** `today` is what relative dates are counted from. A caller that holds on to
+ *  the result should pass useToday()'s, so as to filter again tomorrow. */
 export function applyFilters(
   records: RecordRow[],
   filters: FilterRule[],
   fields: Field[],
-  match: FilterMatch = 'all'
+  match: FilterMatch = 'all',
+  today: string = localToday()
 ): RecordRow[] {
   if (filters.length === 0) return records
   const byId = fieldMap(fields)
@@ -128,13 +158,12 @@ export function applyFilters(
     if (!field) return false
     const operator = operatorsFor(field).find((op) => op.value === rule.operator)
     if (!operator) return false
-    const value = rule.value
-    return !operator.needsValue || (value !== undefined && value !== null && value !== '')
+    return !operator.needsValue || hasFilterValue(rule)
   })
   if (valid.length === 0) return records
   const recordMatches = (record: RecordRow): boolean => {
     const test = (rule: FilterRule): boolean =>
-      matchesRule(record, rule, byId.get(rule.fieldId)!)
+      matchesRule(record, rule, byId.get(rule.fieldId)!, today)
     return match === 'any' ? valid.some(test) : valid.every(test)
   }
   return records.filter(recordMatches)
@@ -152,6 +181,7 @@ function compareValues(a: RecordRow, b: RecordRow, field: Field, tables: Table[]
   switch (field.type) {
     case 'number':
     case 'rating':
+    case 'rollup':
       return (va as number) - (vb as number)
     case 'checkbox':
       return (va === true ? 0 : 1) - (vb === true ? 0 : 1)
