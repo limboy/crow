@@ -12,12 +12,11 @@ import {
   saveAttachmentAs
 } from './attachments'
 import { getReadyUpdateVersion, installReadyUpdate } from './updater'
-import { getDocumentProject, registerDocumentIpc, setWorkspaceItemsChecker } from './documents'
-import { hasWorkspaceItems, registerWorkspaceIpc } from './workspace'
+import { getDocumentProject, registerDocumentIpc } from './documents'
+import { registerWorkspaceIpc } from './workspace'
 import { countLegacyProjects, exportLegacyProjects } from './legacy'
 
 export function registerIpc(): void {
-  setWorkspaceItemsChecker(hasWorkspaceItems)
   registerDocumentIpc()
   registerWorkspaceIpc()
   ipcMain.handle('projects:get', (_e, id: string) => getDocumentProject(id))

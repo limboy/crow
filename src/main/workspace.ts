@@ -33,10 +33,6 @@ export function disposeWorkspace(): void {
   store = null
 }
 
-export function hasWorkspaceItems(): boolean {
-  return getStore().hasItems()
-}
-
 export async function getWorkspaceState(): Promise<WorkspaceState> {
   return getStore().getState()
 }

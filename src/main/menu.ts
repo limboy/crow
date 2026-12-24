@@ -71,7 +71,7 @@ export function buildAppMenu(): Menu {
           click: () => void openDocumentDialog(focused())
         },
         {
-          label: 'Add Folder to Workspace…',
+          label: 'Add Folder…',
           click: () => void pickWorkspaceFolder(focused())
         },
         {

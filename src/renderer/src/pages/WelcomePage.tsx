@@ -1,24 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
-import { FileText, FolderOpen, Plus } from 'lucide-react'
+import { FileText } from 'lucide-react'
 import type { ContextMenuItem, RecentDocument } from '@shared/types'
-import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/PageHeader'
 import { useWorkspace } from '@/components/WorkspaceContext'
 import { isMac } from '@/lib/format'
-import { cn } from '@/lib/utils'
 
 const hasFiles = (e: React.DragEvent): boolean => Array.from(e.dataTransfer.types).includes('Files')
 
-/** Shown when no document is open: make one, open one, reopen a recent one, or
- *  drop a folder / `.crow` file to add it to the workspace. */
+/** Shown when no document is open: reopen a recent document, or drop a folder
+ *  / `.crow` file to add it to the workspace. */
 export default function WelcomePage(): React.JSX.Element {
   const { addDroppedPaths, isInWorkspace, switchToDocument } = useWorkspace()
   const [recent, setRecent] = useState<RecentDocument[]>([])
-  const [legacyCount, setLegacyCount] = useState(0)
-  const [exporting, setExporting] = useState(false)
-  const [isDragOver, setIsDragOver] = useState(false)
   const [dropNotice, setDropNotice] = useState<string | null>(null)
-  const dragDepth = useRef(0)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   useEffect(() => () => clearTimeout(noticeTimer.current), [])
@@ -26,7 +20,6 @@ export default function WelcomePage(): React.JSX.Element {
   useEffect(() => {
     const loadRecent = (): void => void window.api.getRecentDocuments().then(setRecent)
     loadRecent()
-    void window.api.getLegacyProjectCount().then(setLegacyCount)
     return window.api.onRecentDocumentsChanged(loadRecent)
   }, [])
 
@@ -44,23 +37,6 @@ export default function WelcomePage(): React.JSX.Element {
     else if (action === 'reveal') void window.api.revealDocument(path)
   }
 
-  const handleExportLegacy = async (): Promise<void> => {
-    setExporting(true)
-    try {
-      if (await window.api.exportLegacyProjects()) setLegacyCount(0)
-    } finally {
-      setExporting(false)
-    }
-  }
-
-  const onDragEnter = (e: React.DragEvent): void => {
-    if (!hasFiles(e)) return
-    e.preventDefault()
-    e.stopPropagation()
-    dragDepth.current += 1
-    setIsDragOver(true)
-  }
-
   const onDragOver = (e: React.DragEvent): void => {
     if (!hasFiles(e)) return
     e.preventDefault()
@@ -68,19 +44,10 @@ export default function WelcomePage(): React.JSX.Element {
     e.dataTransfer.dropEffect = 'copy'
   }
 
-  const onDragLeave = (e: React.DragEvent): void => {
-    if (!hasFiles(e)) return
-    e.stopPropagation()
-    dragDepth.current = Math.max(0, dragDepth.current - 1)
-    if (dragDepth.current === 0) setIsDragOver(false)
-  }
-
   const onDrop = (e: React.DragEvent): void => {
     if (!hasFiles(e)) return
     e.preventDefault()
     e.stopPropagation()
-    dragDepth.current = 0
-    setIsDragOver(false)
 
     const paths = window.api.getDroppedFilePaths(Array.from(e.dataTransfer.files))
     if (paths.length === 0) return
@@ -93,69 +60,21 @@ export default function WelcomePage(): React.JSX.Element {
     })
   }
 
-  const mod = isMac ? '⌘' : 'Ctrl+'
-
   return (
     <div className="flex h-full flex-col">
       <PageHeader />
 
       <main
-        onDragEnter={onDragEnter}
         onDragOver={onDragOver}
-        onDragLeave={onDragLeave}
         onDrop={onDrop}
-        className={cn(
-          'flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-8 py-10 transition-colors',
-          isDragOver && 'bg-accent/30 ring-2 ring-inset ring-ring/60'
-        )}
+        className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-8 py-10"
       >
-        <div className="flex w-full max-w-md flex-col gap-6">
-          <div className="flex flex-col gap-2.5">
-            <div className="flex gap-2">
-              <Button className="flex-1" onClick={() => void window.api.newDocument()}>
-                <Plus data-icon="inline-start" />
-                New…
-                <kbd className="ml-auto text-xs opacity-60">{mod}N</kbd>
-              </Button>
-              <Button
-                className="flex-1"
-                variant="outline"
-                onClick={() => void window.api.openDocument()}
-              >
-                <FolderOpen data-icon="inline-start" />
-                Open…
-                <kbd className="ml-auto text-xs opacity-60">{mod}O</kbd>
-              </Button>
-            </div>
-            <p className="text-center text-xs text-muted-foreground">
-              {dropNotice ??
-                (isDragOver
-                  ? 'Drop to add to workspace'
-                  : 'Or drag a folder or .crow file here to add it to your workspace')}
-            </p>
-          </div>
-
-          {legacyCount > 0 && (
-            <div className="flex flex-col gap-2 rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
-              <p>
-                An earlier version of Crow kept {legacyCount} project{legacyCount === 1 ? '' : 's'} in
-                its own data folder. Crow now opens and saves <code>.crow</code> files — export them
-                to keep working on them.
-              </p>
-              <div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={exporting}
-                  onClick={() => void handleExportLegacy()}
-                >
-                  {exporting ? 'Exporting…' : 'Export as .crow Files…'}
-                </Button>
-              </div>
-            </div>
+        <div className="flex w-full max-w-md flex-col gap-4">
+          {dropNotice && (
+            <p className="text-center text-xs text-muted-foreground">{dropNotice}</p>
           )}
 
-          {recent.length > 0 && (
+          {recent.length > 0 ? (
             <section className="flex flex-col gap-1">
               <h2 className="px-2 text-xs font-medium text-muted-foreground">Recent</h2>
               <ul className="flex flex-col">
@@ -184,6 +103,8 @@ export default function WelcomePage(): React.JSX.Element {
                 ))}
               </ul>
             </section>
+          ) : (
+            <p className="py-12 text-center text-xs text-muted-foreground">No recent documents</p>
           )}
         </div>
       </main>

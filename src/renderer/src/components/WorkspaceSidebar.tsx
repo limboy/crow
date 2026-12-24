@@ -8,7 +8,6 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
-  PanelLeftClose,
   Plus
 } from 'lucide-react'
 import type { ContextMenuItem, WorkspaceNode } from '@shared/types'
@@ -62,7 +61,6 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
   const {
     standalone,
     sidebarOpen,
-    toggleSidebar,
     workspace,
     activeDocumentPath,
     switchingPath,
@@ -75,10 +73,9 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
   } = useWorkspace()
 
   const [width, setWidth] = useState<number>(readWidth)
+  const [resizing, setResizing] = useState(false)
   const [collapsed, setCollapsed] = useState<Set<string>>(readCollapsed)
-  const [isDragOver, setIsDragOver] = useState(false)
   const [dropNotice, setDropNotice] = useState<string | null>(null)
-  const dragDepth = useRef(0)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   useEffect(() => () => clearTimeout(noticeTimer.current), [])
@@ -111,14 +108,6 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
     })
   }
 
-  const onDragEnter = (e: React.DragEvent): void => {
-    if (!hasFiles(e)) return
-    e.preventDefault()
-    e.stopPropagation()
-    dragDepth.current += 1
-    setIsDragOver(true)
-  }
-
   const onDragOver = (e: React.DragEvent): void => {
     if (!hasFiles(e)) return
     e.preventDefault()
@@ -126,19 +115,10 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
     e.dataTransfer.dropEffect = 'copy'
   }
 
-  const onDragLeave = (e: React.DragEvent): void => {
-    if (!hasFiles(e)) return
-    e.stopPropagation()
-    dragDepth.current = Math.max(0, dragDepth.current - 1)
-    if (dragDepth.current === 0) setIsDragOver(false)
-  }
-
   const onDrop = (e: React.DragEvent): void => {
     if (!hasFiles(e)) return
     e.preventDefault()
     e.stopPropagation()
-    dragDepth.current = 0
-    setIsDragOver(false)
 
     const paths = window.api.getDroppedFilePaths(Array.from(e.dataTransfer.files))
     if (paths.length === 0) {
@@ -158,6 +138,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
     e.preventDefault()
     const startX = e.clientX
     const startWidth = width
+    setResizing(true)
 
     const onMove = (moveEvent: MouseEvent): void => {
       const next = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, startWidth + moveEvent.clientX - startX))
@@ -169,6 +150,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
         Math.max(MIN_WIDTH, startWidth + upEvent.clientX - startX)
       )
       setWidth(finalWidth)
+      setResizing(false)
       try {
         localStorage.setItem(WIDTH_KEY, String(finalWidth))
       } catch {
@@ -181,22 +163,25 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
     window.addEventListener('mouseup', onUp)
   }
 
-  if (standalone || !sidebarOpen) return null
-
-  const toggleShortcut = isMac ? '⌘\\' : 'Ctrl+\\'
+  if (standalone) return null
 
   return (
-    <aside
-      style={{ width }}
-      onDragEnter={onDragEnter}
-      onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
-      onDrop={onDrop}
+    <div
+      style={{ width: sidebarOpen ? width : 0 }}
+      aria-hidden={!sidebarOpen}
+      inert={!sidebarOpen}
       className={cn(
-        'relative flex h-full shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground select-none',
-        isDragOver && 'ring-2 ring-inset ring-ring/70 bg-sidebar-accent/40'
+        'flex h-full shrink-0 justify-end overflow-hidden',
+        !resizing && 'transition-[width] duration-200 ease-out',
+        !sidebarOpen && 'pointer-events-none'
       )}
     >
+      <aside
+        style={{ width }}
+        onDragOver={onDragOver}
+        onDrop={onDrop}
+        className="relative flex h-full shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground select-none"
+      >
       <header
         className={cn(
           'titlebar-drag flex h-12 shrink-0 items-center gap-1 border-b border-sidebar-border px-2',
@@ -204,11 +189,21 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
         )}
       >
         {!isMac && (
-          <span className="truncate pl-1 text-xs font-semibold tracking-tight text-muted-foreground">
-            Workspace
+          <span
+            className={cn(
+              'truncate pl-9 text-xs font-semibold tracking-tight text-muted-foreground transition-opacity duration-100',
+              !sidebarOpen && 'opacity-0'
+            )}
+          >
+            Crows
           </span>
         )}
-        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        <div
+          className={cn(
+            'ml-auto flex shrink-0 items-center gap-0.5 transition-opacity duration-100',
+            !sidebarOpen && 'opacity-0'
+          )}
+        >
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
@@ -245,47 +240,19 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-7 text-muted-foreground"
-            title={`Hide Sidebar (${toggleShortcut})`}
-            onClick={toggleSidebar}
-          >
-            <PanelLeftClose className="size-4" />
-            <span className="sr-only">Hide Sidebar</span>
-          </Button>
         </div>
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 py-2">
         {workspace.items.length === 0 ? (
-          <div
-            className={cn(
-              'flex flex-1 flex-col items-center justify-center gap-2.5 rounded-lg border border-dashed border-sidebar-border px-4 py-6 text-center transition-colors',
-              isDragOver && 'border-ring bg-sidebar-accent/50'
-            )}
-          >
-            <FolderOpen className="size-6 text-muted-foreground/70" />
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              Drop folders or <code>.crow</code> files here
-            </p>
-            <Button
-              size="sm"
-              variant="outline"
-              className="mt-1 h-7 text-xs"
-              onClick={() => void pickFolder()}
-            >
-              <FolderPlus className="size-3.5" />
-              Add Folder…
-            </Button>
+          <div className="flex flex-1 items-center justify-center px-4 text-center">
+            <p className="text-xs text-muted-foreground">No items</p>
           </div>
         ) : (
           <div className="flex flex-col gap-0.5">
             {isMac && (
               <div className="px-2 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground/80 uppercase">
-                Workspace
+                Crows
               </div>
             )}
             <ul className="flex flex-col gap-0.5">
@@ -316,14 +283,9 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
         )}
       </div>
 
-      {(isDragOver || dropNotice) && (
-        <div
-          className={cn(
-            'shrink-0 border-t border-sidebar-border px-3 py-2 text-xs',
-            isDragOver ? 'bg-sidebar-accent/60 font-medium text-foreground' : 'text-muted-foreground'
-          )}
-        >
-          {isDragOver ? 'Drop to add to workspace' : dropNotice}
+      {dropNotice && (
+        <div className="shrink-0 border-t border-sidebar-border px-3 py-2 text-xs text-muted-foreground">
+          {dropNotice}
         </div>
       )}
 
@@ -334,7 +296,8 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
         onMouseDown={startResize}
         className="absolute top-0 right-0 bottom-0 w-1 cursor-col-resize"
       />
-    </aside>
+      </aside>
+    </div>
   )
 }
 

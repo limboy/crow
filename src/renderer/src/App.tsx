@@ -1,7 +1,11 @@
 import { useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { PanelLeft } from 'lucide-react'
 import { Route, Routes } from 'react-router-dom'
+import { Button } from '@/components/ui/button'
+import { isMac } from '@/lib/format'
 import { flushPendingSaves, reloadProjects } from '@/lib/saving'
+import { cn } from '@/lib/utils'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { useWorkspace, WorkspaceProvider } from '@/components/WorkspaceContext'
 import { WorkspaceSidebar } from '@/components/WorkspaceSidebar'
@@ -11,7 +15,14 @@ import ProjectPage from './pages/ProjectPage'
 const hasFiles = (e: React.DragEvent): boolean => Array.from(e.dataTransfer.types).includes('Files')
 
 function AppShell(): React.JSX.Element {
-  const { addDroppedPaths, standalone } = useWorkspace()
+  const { addDroppedPaths, standalone, sidebarOpen, toggleSidebar } = useWorkspace()
+  const toggleShortcut = isMac ? '⌘\\' : 'Ctrl+\\'
+
+  const onDragOver = (e: React.DragEvent): void => {
+    if (standalone || !hasFiles(e)) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+  }
 
   // Fallback drop handler so dropping a folder or `.crow` file anywhere on the
   // window (even with the sidebar collapsed) adds it to the workspace. Media
@@ -26,7 +37,11 @@ function AppShell(): React.JSX.Element {
   }
 
   return (
-    <div onDrop={onDrop} className="flex h-full min-h-0 bg-background">
+    <div
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      className="relative flex h-full min-h-0 bg-background"
+    >
       <WorkspaceSidebar />
       <div className="h-full min-h-0 min-w-0 flex-1">
         <ErrorBoundary message="Something went wrong in this window.">
@@ -36,6 +51,21 @@ function AppShell(): React.JSX.Element {
           </Routes>
         </ErrorBoundary>
       </div>
+      {!standalone && (
+        <Button
+          variant="ghost"
+          size="icon"
+          className={cn(
+            'no-drag absolute top-2.25 z-10 size-7 text-muted-foreground',
+            isMac ? 'left-21.5' : 'left-2'
+          )}
+          title={`${sidebarOpen ? 'Hide' : 'Show'} Sidebar (${toggleShortcut})`}
+          onClick={toggleSidebar}
+        >
+          <PanelLeft className="size-4" />
+          <span className="sr-only">{sidebarOpen ? 'Hide Sidebar' : 'Show Sidebar'}</span>
+        </Button>
+      )}
     </div>
   )
 }

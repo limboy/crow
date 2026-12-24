@@ -87,8 +87,11 @@ function docForWindow(win: BrowserWindow | null | undefined): Doc | undefined {
 }
 
 function focus(win: BrowserWindow): void {
+  if (process.platform === 'darwin') app.show()
   if (win.isMinimized()) win.restore()
+  win.show()
   win.focus()
+  app.focus({ steal: true })
 }
 
 async function showMessage(
@@ -113,12 +116,6 @@ let onRecentChanged = (): void => {}
 /** Registers what to do when the recent list changes (rebuild the menu). */
 export function setRecentListener(listener: () => void): void {
   onRecentChanged = listener
-}
-
-let hasWorkspaceItems = (): boolean => false
-/** Registers how to check whether the workspace sidebar has pinned items. */
-export function setWorkspaceItemsChecker(checker: () => boolean): void {
-  hasWorkspaceItems = checker
 }
 
 /** Called whenever the list may have changed: re-watches its folders and tells
@@ -514,7 +511,7 @@ async function openDocumentAt(path: string): Promise<void> {
     return
   }
 
-  const prepared = await prepareDocument(path, welcomeWin)
+  const prepared = await prepareDocument(path, BrowserWindow.getFocusedWindow() ?? welcomeWin)
   if (!prepared) return
 
   const { project, path: resolvedPath } = prepared
@@ -527,10 +524,6 @@ async function openDocumentAt(path: string): Promise<void> {
   applyIdentity(doc)
   watchDocument(doc)
   addRecent(resolvedPath)
-
-  // Close the welcome window once a document opens, unless the user has
-  // workspace items pinned in its sidebar.
-  if (welcomeWin && !welcomeWin.isDestroyed() && !hasWorkspaceItems()) welcomeWin.close()
 }
 
 /** Switches `win` in-place to `input`. Settles any currently open document in

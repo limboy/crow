@@ -57,14 +57,22 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('open-file', (e, path) => {
     e.preventDefault()
-    if (ready) void openDocument(path)
-    else pending.push(path)
+    if (ready) {
+      if (process.platform === 'darwin') app.focus({ steal: true })
+      void openDocument(path)
+    } else {
+      pending.push(path)
+    }
   })
 
   app.on('second-instance', (_e, argv) => {
     const files = documentArgs(argv.slice(1))
-    if (files.length > 0) for (const path of files) void openDocument(path)
-    else if (!hasOpenDocuments()) showWelcome()
+    if (files.length > 0) {
+      app.focus({ steal: true })
+      for (const path of files) void openDocument(path)
+    } else if (!hasOpenDocuments()) {
+      showWelcome()
+    }
   })
 
   app.on('child-process-gone', (_e, details) => {

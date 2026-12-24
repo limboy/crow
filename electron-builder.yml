@@ -24,18 +24,10 @@ extraResources:
   - from: out/cli/crow.mjs
     to: cli/crow.mjs
 # Makes Crow the app that opens .crow documents. A document is a directory
-# (data.json plus its media folders); `isPackage` and the exported type below
-# make Finder show and open it as a single file. macOS delivers opened
-# documents through app 'open-file' — see src/main/index.ts.
-fileAssociations:
-  - ext: crow
-    name: Crow Document
-    description: Crow Document
-    role: Editor
-    isPackage: true
-    # build/document.icns — the app artwork as a rounded icon; regenerate with
-    # `swift macos/make-document-icon.swift`.
-    icon: document
+# (data.json plus its media folders). On macOS, CFBundleDocumentTypes and
+# UTExportedTypeDeclarations below bind the exported package UTI so Finder and
+# the Dock accept double-clicks and drag-and-drop onto the app icon and deliver
+# them through app 'open-file' — see src/main/index.ts.
 # GitHub is the update feed for electron-updater (added later): each publish
 # uploads latest-mac.yml alongside the zip, which is what autoUpdater polls.
 publish:
@@ -63,8 +55,22 @@ mac:
       to: PlugIns/CrowQuickLook.appex
     - from: out/quicklook/CrowThumbnail.appex
       to: PlugIns/CrowThumbnail.appex
+    # build/document.icns — the app artwork as a rounded icon; regenerate with
+    # `swift macos/make-document-icon.swift`.
+    - from: build/document.icns
+      to: Resources/document.icns
   sign: macos/sign.cjs
   extendInfo:
+    CFBundleDocumentTypes:
+      - CFBundleTypeName: Crow Document
+        CFBundleTypeRole: Editor
+        LSHandlerRank: Owner
+        LSTypeIsPackage: true
+        CFBundleTypeIconFile: document.icns
+        LSItemContentTypes:
+          - me.limboy.crow.document
+        CFBundleTypeExtensions:
+          - crow
     UTExportedTypeDeclarations:
       - UTTypeIdentifier: me.limboy.crow.document
         UTTypeDescription: Crow Document
@@ -81,6 +87,12 @@ win:
   target:
     - nsis
   icon: build/icon.ico
+  fileAssociations:
+    - ext: crow
+      name: Crow Document
+      description: Crow Document
+      role: Editor
+      icon: document
 nsis:
   artifactName: ${name}-${version}-setup.${ext}
   createDesktopShortcut: always
@@ -89,6 +101,12 @@ linux:
     - AppImage
   category: Utility
   icon: build/icon.png
+  fileAssociations:
+    - ext: crow
+      name: Crow Document
+      description: Crow Document
+      role: Editor
+      icon: document
 appImage:
   artifactName: ${name}-${version}.${ext}
 npmRebuild: false

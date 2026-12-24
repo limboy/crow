@@ -31,7 +31,10 @@ export function createWindow(route = '/'): BrowserWindow {
     }
   })
 
-  win.on('ready-to-show', () => win.show())
+  win.on('ready-to-show', () => {
+    win.show()
+    win.focus()
+  })
   win.webContents.on('render-process-gone', (_e, details) => {
     console.error('[window] render-process-gone', details)
   })
