@@ -12,7 +12,7 @@ import type {
   TableViewConfig,
   View
 } from './types'
-import { CHOICE_COLORS } from './schema.ts'
+import { CHART_AGGREGATES, CHART_TYPES, CHOICE_COLORS } from './schema.ts'
 
 /** Calendar views used to offer the record's own creation timestamp as a
  *  built-in date source, under this id. That source is gone — a `createdTime`
@@ -213,9 +213,6 @@ function normalizeAudioPlayback(value: unknown): TableViewConfig['audioPlayback'
   }
   return Object.keys(normalized).length > 0 ? normalized : undefined
 }
-
-const CHART_TYPES: ChartType[] = ['metric', 'bar', 'column', 'line', 'donut']
-const CHART_AGGREGATES: ChartAggregate[] = ['count', 'sum', 'average', 'median', 'min', 'max']
 
 /** A dashboard's charts, with anything malformed dropped rather than left to
  *  throw at render time — a chart is small enough that losing one broken tile

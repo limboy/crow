@@ -372,7 +372,7 @@ anything merely unset renders a "pick a field" prompt on the card.
 | `name` | no | The card's title. Empty (or absent) titles it from what it measures, e.g. `Records by Status`. |
 | `type` | yes | `metric` (one headline figure), `bar` (horizontal), `column` (vertical), `line` (a trend over a date field), or `donut` (part-to-whole). |
 | `aggregate` | yes | `count`, `sum`, `average`, `median`, `min` or `max`. A `donut` takes only `count` or `sum`: its slices have to add up to something. |
-| `valueFieldId` | for non-`count` | A `number`, `rating` or `rollup` field id. Ignored by `count`. |
+| `valueFieldId` | for non-`count` | A `number`, `rating`, `formula` or numeric `rollup` field id. Ignored by `count`. |
 | `groupByFieldId` | for non-`metric` | The field whose values become the chart's categories. Any field type but `image`/`audio`/`video`/`attachment`. A `multiSelect` or `relation` field buckets a record once per value it holds, so the buckets can count more records between them than the view shows. |
 | `dateGrain` | no | Only when `groupByFieldId` is a `date`, `createdTime` or `lastModifiedTime` field: `day`, `week` (starting Monday), `month` (the default) or `year`. Periods with no records are still plotted — the gap is real: zero for a `count` or `sum`, and a break in the line for the other aggregates, which have nothing to measure there. |
 | `sort` | no | `category` (the field's own order), `valueDesc` or `valueAsc`. Unset sorts a date grouping chronologically and everything else by value, largest first. |

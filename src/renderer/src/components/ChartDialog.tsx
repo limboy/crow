@@ -37,6 +37,7 @@ import {
   canGroupBy,
   chartTitle,
   isDateGroupField,
+  tidyChart,
   withValidAggregate
 } from '@/lib/charts'
 import { FilterPopover } from '@/components/toolbar/FilterPopover'
@@ -83,19 +84,7 @@ export function ChartDialog({
   const pagingByDate = grouped && !chronological && pageField !== undefined
 
   const handleSubmit = (): void => {
-    onSubmit({
-      ...draft,
-      name: draft.name.trim(),
-      // Settings that no longer apply are dropped rather than carried along
-      // invisibly, so what's on disk matches what the chart draws.
-      groupByFieldId: grouped ? draft.groupByFieldId : undefined,
-      pageByFieldId: pagingByDate ? pageField.id : undefined,
-      valueFieldId: draft.aggregate === 'count' ? undefined : draft.valueFieldId,
-      dateGrain:
-        grouped && (chronological || pagingByDate) ? (draft.dateGrain ?? 'month') : undefined,
-      sort: grouped && !chronological ? draft.sort : undefined,
-      limit: grouped ? (draft.limit ?? DEFAULT_CHART_LIMIT) : undefined
-    })
+    onSubmit(tidyChart(draft, fields))
     onOpenChange(false)
   }
 

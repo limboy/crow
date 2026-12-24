@@ -16,6 +16,15 @@ import { promises as fs, existsSync } from 'fs'
 import { join, extname, basename, dirname, resolve } from 'path'
 import { randomUUID } from 'crypto'
 import { DATA_FILE, dataVersion, replaceData } from '../src/main/dataFile.ts'
+import {
+  aggregatesFor,
+  canAggregate,
+  canGroupBy,
+  chartIssue,
+  chartTitle,
+  isDateGroupField,
+  tidyChart
+} from '../src/shared/chartSpec.ts'
 import { buildDateValue, dateValueParts, fieldDateParts } from '../src/shared/dateValues.ts'
 import { newRecord, newView } from '../src/shared/defaults.ts'
 import {
@@ -42,11 +51,19 @@ import {
   resolveRange
 } from '../src/shared/relativeDates.ts'
 import {
+  CALENDAR_MODES,
+  CHART_AGGREGATES,
+  CHART_DATE_GRAINS,
+  CHART_SIZES,
+  CHART_SORTS,
+  CHART_TYPES,
   CHOICE_COLORS,
   DATE_FORMATS,
   FIELD_TYPES,
   NUMBER_FORMAT_STYLES,
-  ROLLUP_AGGREGATES
+  ROLLUP_AGGREGATES,
+  ROW_HEIGHTS,
+  VIEW_TYPES
 } from '../src/shared/schema.ts'
 import { deleteField, deleteTable, patchTable, reconcileTableRelations } from '../src/shared/tables.ts'
 
@@ -662,15 +679,28 @@ function selectRecords(project, table, raw) {
   })
 }
 
-/** Sorts by --sort's comma-separated field names, `-` before one reversing it.
- *  Choices go in the order the field lists them; records without a value go
- *  last either way. */
-function sortRecords(project, table, records, raw) {
-  const keys = String(raw).split(',').map((part) => part.trim()).filter(Boolean).map((part) => {
+/** The field names in a flag: comma-separated, or a JSON array for names with a
+ *  comma in them. */
+function namesFrom(raw, flag) {
+  const text = String(raw).trim()
+  const names = text.startsWith('[') ? parseJsonArg(text, flag) : text.split(',')
+  return names.map((name) => String(name).trim()).filter(Boolean)
+}
+
+/** What --sort names: fields, `-` before one reversing it. */
+function sortKeys(table, raw) {
+  return namesFrom(raw, '--sort').map((part) => {
     const named = table.fields.some((f) => f.name.toLowerCase() === part.toLowerCase())
     const reverse = !named && part.startsWith('-')
     return { field: resolveField(table, reverse ? part.slice(1) : part), reverse }
   })
+}
+
+/** Sorts by --sort's comma-separated field names, `-` before one reversing it.
+ *  Choices go in the order the field lists them; records without a value go
+ *  last either way. */
+function sortRecords(project, table, records, raw) {
+  const keys = sortKeys(table, raw)
   if (keys.length === 0) fail('--sort takes field names, e.g. --sort "Due,-Priority"')
   const computed = computedTablesFor(project)
   const rank = (field, record) => {
@@ -784,9 +814,9 @@ function linkedSchema(project, table, field) {
   }
 }
 
-/** Resolves linked filter specs `[{"field":"Status","operator":"is","value":"Done"}]`
- *  against the target table into stored `FilterRule[]`. */
-function parseLinkedFilters(project, target, raw) {
+/** Resolves filter specs `[{"field":"Status","operator":"is","value":"Done"}]`
+ *  against the table they filter into stored `FilterRule[]`. */
+function parseFilters(project, target, raw) {
   if (raw === undefined) return undefined
   const specs = typeof raw === 'string' ? parseJsonArg(raw, '--filter') : raw
   if (!Array.isArray(specs)) fail('--filter must be a JSON array of {"field","operator","value"} rules')
@@ -811,13 +841,13 @@ function parseLinkedFilters(project, target, raw) {
     if (!hasFilterValue(spec)) {
       fail(`Filtering "${field.name}" by "${operator}" needs a "value"; for empty ones use the operator isEmpty`)
     }
-    return { ...rule, operator, value: linkedFilterValue(project, field, operator, spec.value) }
+    return { ...rule, operator, value: filterValue(project, field, operator, spec.value) }
   })
 }
 
 /** What a filter compares with, as it's stored: choices and linked records by
  *  id, everything else as given, once it's known to make sense. */
-function linkedFilterValue(project, field, operator, value) {
+function filterValue(project, field, operator, value) {
   const choiceId = (name) => {
     const choice = (field.options?.choices ?? []).find(
       (c) => c.id === name || c.name.toLowerCase() === String(name).toLowerCase()
@@ -858,7 +888,7 @@ function linkedOptions(project, table, name, type, { through, field: fieldName, 
   if (relation.type !== 'relation') fail(`"${relation.name}" isn't a relation field, so "${name}" can't read through it`)
   const target = linkedTable(project, relation)
   if (!target) fail(`"${relation.name}" links to a table that no longer exists`)
-  const filters = parseLinkedFilters(project, target, filter)
+  const filters = parseFilters(project, target, filter)
   const filterPart =
     filters && filters.length > 0
       ? { filters, filterMatch: filterMatch === 'any' ? 'any' : 'all' }
@@ -991,6 +1021,312 @@ function fieldsFromFlag(raw, project, self) {
 }
 
 // ---------------------------------------------------------------------------
+// Views and charts
+// ---------------------------------------------------------------------------
+
+const isCoverField = (field) => field.type === 'image' || field.type === 'video'
+const isCalendarField = (field) => field.type === 'date' || isTimestampField(field.type)
+
+const FILTER_FLAGS = ['filter', 'filter-match']
+/** The settings each type of view takes, besides a name. */
+const VIEW_FLAGS = {
+  table: ['group-by', 'row-height', 'freeze', 'sort', 'hide', 'order', ...FILTER_FLAGS],
+  kanban: ['group-by', 'cover', 'sort', 'hide', 'order', ...FILTER_FLAGS],
+  gallery: ['cover', 'sort', 'hide', 'order', ...FILTER_FLAGS],
+  calendar: ['date', 'mode', 'cover', 'sort', 'hide', 'order', ...FILTER_FLAGS],
+  dashboard: FILTER_FLAGS
+}
+const CHART_FLAGS = [
+  'title', 'aggregate', 'field', 'group-by', 'page-by', 'date-grain', 'sort', 'limit', 'size',
+  'position', ...FILTER_FLAGS
+]
+
+/** Refuses flags a command doesn't know, or that came without a value: left
+ *  alone, a mistyped setting would look like it had been applied. */
+function checkFlags(flags, allowed, what) {
+  const names = (list) => list.map((name) => `--${name}`).join(', ')
+  for (const [name, value] of Object.entries(flags)) {
+    if (name === 'table') continue
+    if (!allowed.includes(name)) fail(`--${name} isn't a setting of ${what}. It takes: ${names(allowed)}`)
+    if (value === true) fail(`--${name} needs a value`)
+  }
+}
+
+/** One of a fixed set of values; an empty one is back to the default. */
+function optionFrom(flags, name, options) {
+  if (flags[name] === '') return undefined
+  if (!options.includes(flags[name])) {
+    fail(`Unknown --${name} "${flags[name]}". Valid values: ${options.join(', ')}`)
+  }
+  return flags[name]
+}
+
+/** The id of the field a flag names; an empty one is none. */
+function fieldIdFrom(table, flags, name, accepts, wanted) {
+  if (flags[name] === '') return undefined
+  const field = resolveField(table, flags[name])
+  if (!accepts(field)) fail(`--${name} takes ${wanted}; "${field.name}" is a ${field.type} field`)
+  return field.id
+}
+
+function wholeNumber(flags, name, min, max = Infinity) {
+  if (flags[name] === '') return undefined
+  const number = Number(flags[name])
+  if (!Number.isInteger(number) || number < min || number > max) {
+    fail(`--${name} takes a whole number ${max === Infinity ? `of ${min} or more` : `from ${min} to ${max}`}, got "${flags[name]}"`)
+  }
+  return number
+}
+
+/** Puts --filter and --filter-match on a view's config or a chart. */
+function applyFilterFlags(project, table, target, flags) {
+  if ('filter' in flags) target.filters = flags.filter === '' ? [] : parseFilters(project, table, flags.filter)
+  if ('filter-match' in flags) target.filterMatch = optionFrom(flags, 'filter-match', ['all', 'any']) ?? 'all'
+}
+
+function resolveView(table, ref) {
+  const byId = table.views.find((v) => v.id === ref)
+  if (byId) return byId
+  const byName = table.views.filter((v) => v.name.toLowerCase() === String(ref).toLowerCase())
+  if (byName.length === 1) return byName[0]
+  if (byName.length > 1) {
+    fail(`View name "${ref}" is ambiguous in table "${table.name}"; use an id: ${byName.map((v) => v.id).join(', ')}`)
+  }
+  fail(`No view named "${ref}" in table "${table.name}". Views: ${table.views.map((v) => v.name).join(', ')}`)
+}
+
+function assertViewNameFree(table, name, view) {
+  if (!name.trim()) fail('A view needs a name')
+  if (table.views.some((v) => v !== view && v.name.toLowerCase() === name.trim().toLowerCase())) {
+    fail(`Table "${table.name}" already has a view named "${name.trim()}"`)
+  }
+}
+
+/** Puts the settings given as flags on a view, leaving its others alone. */
+function applyViewFlags(project, table, view, flags) {
+  const { config } = view
+  if ('group-by' in flags) {
+    config.groupByFieldId =
+      view.type === 'kanban'
+        ? fieldIdFrom(table, flags, 'group-by', (f) => f.type === 'select', 'a select field on a kanban view')
+        : fieldIdFrom(table, flags, 'group-by', canGroupBy, 'any field but one holding files')
+    // They're the groups of whichever field it was grouped by before.
+    if (view.type === 'table') config.collapsedGroups = undefined
+  }
+  if ('cover' in flags) {
+    config[view.type === 'gallery' ? 'coverFieldId' : 'imageFieldId'] =
+      fieldIdFrom(table, flags, 'cover', isCoverField, 'an image or video field')
+  }
+  if ('date' in flags) {
+    config.dateFieldId = fieldIdFrom(table, flags, 'date', isCalendarField, 'a date, createdTime or lastModifiedTime field')
+  }
+  if ('mode' in flags) config.mode = optionFrom(flags, 'mode', CALENDAR_MODES) ?? 'month'
+  if ('row-height' in flags) config.rowHeight = optionFrom(flags, 'row-height', ROW_HEIGHTS) ?? 'short'
+  if ('freeze' in flags) config.frozenColumns = wholeNumber(flags, 'freeze', 0)
+  if ('sort' in flags) {
+    config.sorts = sortKeys(table, flags.sort).map(({ field, reverse }) => ({
+      fieldId: field.id,
+      direction: reverse ? 'desc' : 'asc'
+    }))
+  }
+  if ('hide' in flags) {
+    const hidden = namesFrom(flags.hide, '--hide').map((name) => resolveField(table, name))
+    if (view.type !== 'table' && hidden.includes(table.fields[0])) {
+      fail(`"${table.fields[0].name}" is the table's first field, which titles every card and can't be hidden`)
+    }
+    config.hiddenFieldIds = [...new Set(hidden.map((f) => f.id))]
+  }
+  if ('order' in flags) {
+    const ids = [...new Set(namesFrom(flags.order, '--order').map((name) => resolveField(table, name).id))]
+    config.fieldOrder = ids.length > 0 ? ids : undefined
+  }
+  applyFilterFlags(project, table, config, flags)
+}
+
+/** Filter rules the way --filter takes them. */
+function filterSpecs(project, table, rules = []) {
+  return rules.flatMap((rule) => {
+    const field = table.fields.find((f) => f.id === rule.fieldId)
+    if (!field) return []
+    const spec = { field: field.name, operator: rule.operator }
+    if (rule.value === undefined || rule.value === null) return [spec]
+    const named = (id) => {
+      if (field.type === 'select' || field.type === 'multiSelect') return choiceName(field, id) ?? id
+      if (field.type !== 'relation') return id
+      const linked = linkedTable(project, field)
+      const target = linked && labelledTable(project, linked)
+      const record = target?.records.find((r) => r.id === id)
+      if (!record) return id
+      const label = recordLabel(target, record)
+      // Only a name that finds the record again stands in for its id.
+      return target.records.filter((r) => recordLabel(target, r) === label).length === 1 ? label : id
+    }
+    return [{ ...spec, value: Array.isArray(rule.value) ? rule.value.map(named) : named(rule.value) }]
+  })
+}
+
+function filterSchema(project, table, { filters, filterMatch }) {
+  const specs = filterSpecs(project, table, filters)
+  return specs.length > 0 ? { filter: specs, filterMatch: filterMatch ?? 'all' } : {}
+}
+
+/** A view and its settings, each called what the flag that sets it is. */
+function viewSchema(project, table, view) {
+  const { config } = view
+  const nameOf = (id) => table.fields.find((f) => f.id === id)?.name
+  const namesOf = (ids = []) => ids.map(nameOf).filter((name) => name !== undefined)
+  const [hide, order] = [namesOf(config.hiddenFieldIds), namesOf(config.fieldOrder)]
+  const sort = (config.sorts ?? []).flatMap(({ fieldId, direction }) => {
+    const name = nameOf(fieldId)
+    return name === undefined ? [] : [direction === 'desc' ? `-${name}` : name]
+  })
+  const base = { id: view.id, name: view.name, type: view.type }
+  if (view.type === 'dashboard') {
+    return {
+      ...base,
+      ...filterSchema(project, table, config),
+      charts: config.charts.map((chart) => chartSchema(project, table, chart))
+    }
+  }
+  return {
+    ...base,
+    ...(view.type === 'table' || view.type === 'kanban' ? { groupBy: nameOf(config.groupByFieldId) ?? null } : {}),
+    // What the app falls back to when the view names no date field.
+    ...(view.type === 'calendar'
+      ? {
+          date: nameOf(config.dateFieldId) ?? table.fields.find(isCalendarField)?.name ?? null,
+          mode: config.mode ?? 'month'
+        }
+      : {}),
+    ...(view.type === 'table'
+      ? { rowHeight: config.rowHeight ?? 'short', freeze: config.frozenColumns ?? 1 }
+      : { cover: nameOf(view.type === 'gallery' ? config.coverFieldId : config.imageFieldId) ?? null }),
+    ...(hide.length > 0 ? { hide } : {}),
+    ...(order.length > 0 ? { order } : {}),
+    ...(sort.length > 0 ? { sort } : {}),
+    ...filterSchema(project, table, config)
+  }
+}
+
+/** The dashboard a chart command works on; --view can be left out when the
+ *  table has just the one. */
+function resolveDashboard(table, ref) {
+  if (ref === true) fail('--view needs a value')
+  if (ref !== undefined) {
+    const view = resolveView(table, ref)
+    if (view.type !== 'dashboard') fail(`"${view.name}" is a ${view.type} view; charts go on a dashboard`)
+    return view
+  }
+  const dashboards = table.views.filter((v) => v.type === 'dashboard')
+  if (dashboards.length === 1) return dashboards[0]
+  if (dashboards.length === 0) {
+    fail(`Table "${table.name}" has no dashboard; add one with create-view <file.crow> Dashboard dashboard`)
+  }
+  fail(`Table "${table.name}" has ${dashboards.length} dashboards; pass --view <name>: ${dashboards.map((v) => v.name).join(', ')}`)
+}
+
+/** A chart by id, by the title on its card, or by the start of its id. */
+function resolveChart(table, view, ref) {
+  const { charts } = view.config
+  const titled = (chart) => chartTitle(chart, table.fields)
+  const byId = charts.find((c) => c.id === ref)
+  if (byId) return byId
+  const byTitle = charts.filter((c) => titled(c).toLowerCase() === ref.toLowerCase())
+  if (byTitle.length === 1) return byTitle[0]
+  if (byTitle.length > 1) {
+    fail(`${byTitle.length} charts on "${view.name}" are titled "${ref}"; use an id: ${byTitle.map((c) => c.id).join(', ')}`)
+  }
+  const byPrefix = charts.filter((c) => c.id.startsWith(ref))
+  if (byPrefix.length === 1) return byPrefix[0]
+  if (byPrefix.length > 1) fail(`Chart id prefix "${ref}" is ambiguous (${byPrefix.length} matches)`)
+  fail(`No chart "${ref}" on "${view.name}". Charts: ${charts.map(titled).join(', ') || 'none yet'}`)
+}
+
+/** Why a setting has no say in a chart that just dropped it. */
+function chartFlagIssue(name, chart) {
+  if (chart.type === 'metric') return 'a metric is a single number, with nothing to group, order or page'
+  if (name === 'date-grain') return 'it needs a date field to --group-by or --page-by'
+  return name === 'sort'
+    ? 'a chart grouped by date is always in date order'
+    : 'a chart grouped by date already pages through time'
+}
+
+/** `chart` with the settings given as flags, once it's sure to draw. */
+function chartWith(project, table, chart, type, flags) {
+  if (!CHART_TYPES.includes(type)) fail(`Unknown chart type "${type}". Valid types: ${CHART_TYPES.join(', ')}`)
+  const next = { ...chart, type }
+  if ('title' in flags) next.name = flags.title
+  if ('aggregate' in flags) next.aggregate = optionFrom(flags, 'aggregate', CHART_AGGREGATES) ?? 'count'
+  if ('field' in flags) next.valueFieldId = fieldIdFrom(table, flags, 'field', canAggregate, 'a number, rating, formula or numeric rollup field')
+  if ('group-by' in flags) next.groupByFieldId = fieldIdFrom(table, flags, 'group-by', canGroupBy, 'any field but one holding files')
+  if ('page-by' in flags) next.pageByFieldId = fieldIdFrom(table, flags, 'page-by', isDateGroupField, 'a date field')
+  if ('date-grain' in flags) next.dateGrain = optionFrom(flags, 'date-grain', CHART_DATE_GRAINS)
+  if ('sort' in flags) next.sort = optionFrom(flags, 'sort', CHART_SORTS)
+  if ('limit' in flags) next.limit = wholeNumber(flags, 'limit', 2, 100)
+  if ('size' in flags) next.size = optionFrom(flags, 'size', CHART_SIZES)
+  applyFilterFlags(project, table, next, flags)
+
+  const aggregates = aggregatesFor(type).map((info) => info.key)
+  if (!aggregates.includes(next.aggregate)) {
+    fail(`A ${type} can't show ${next.aggregate}, since its slices have to add up; use --aggregate ${aggregates.join(' or ')}, or a bar chart`)
+  }
+  if (flags.field && next.aggregate === 'count') {
+    fail(`A count is of records and reads no field; to use "${flags.field}" pass --aggregate ${aggregates.filter((key) => key !== 'count').join('|')}`)
+  }
+  if (next.aggregate !== 'count' && !table.fields.some((f) => f.id === next.valueFieldId)) {
+    fail(`${next.aggregate} needs a number field to read: --field <name>. Number fields: ${table.fields.filter(canAggregate).map((f) => f.name).join(', ') || 'none'}`)
+  }
+  if (type !== 'metric' && !table.fields.some((f) => f.id === next.groupByFieldId)) {
+    fail(`A ${type} chart needs a field to group records by: --group-by <name>`)
+  }
+  const tidy = tidyChart(next, table.fields)
+  const kept = {
+    'group-by': 'groupByFieldId',
+    'page-by': 'pageByFieldId',
+    'date-grain': 'dateGrain',
+    sort: 'sort',
+    limit: 'limit'
+  }
+  for (const [name, key] of Object.entries(kept)) {
+    if (flags[name] && tidy[key] === undefined) fail(`--${name} would do nothing: ${chartFlagIssue(name, tidy)}`)
+  }
+  const issue = chartIssue(tidy, table.fields)
+  if (issue) fail(issue)
+  return tidy
+}
+
+/** `charts` with one put at --position, counted from 1; past the end is last. */
+function placeChart(charts, chart, flags) {
+  const position = 'position' in flags ? wholeNumber(flags, 'position', 1) : undefined
+  const at = charts.findIndex((c) => c.id === chart.id)
+  const others = charts.filter((c) => c.id !== chart.id)
+  others.splice(position === undefined ? (at === -1 ? others.length : at) : position - 1, 0, chart)
+  return others
+}
+
+/** A chart and its settings, each called what the flag that sets it is. */
+function chartSchema(project, table, chart) {
+  const nameOf = (id) => table.fields.find((f) => f.id === id)?.name
+  const issue = chartIssue(chart, table.fields)
+  return {
+    id: chart.id,
+    title: chartTitle(chart, table.fields),
+    type: chart.type,
+    aggregate: chart.aggregate,
+    field: nameOf(chart.valueFieldId),
+    groupBy: nameOf(chart.groupByFieldId),
+    pageBy: nameOf(chart.pageByFieldId),
+    dateGrain: chart.dateGrain,
+    sort: chart.sort,
+    limit: chart.limit,
+    size: chart.size ?? 'half',
+    ...filterSchema(project, table, chart),
+    // What the card says in place of a chart, when a field it read is gone.
+    ...(issue ? { issue } : {})
+  }
+}
+
+// ---------------------------------------------------------------------------
 // CLI plumbing
 // ---------------------------------------------------------------------------
 
@@ -1041,8 +1377,8 @@ change appears there live. All output is JSON. Records are referenced by id
 (unique prefixes work).
 
 A document holds one or more tables, each with its own fields, records and
-views. Every record/field command takes --table <name>; it can be omitted when
-the document has only one table, and is required when it has several.
+views. Every field, record, view and chart command takes --table <name>; it can be
+omitted when the document has only one table, and is required when it has several.
 
 COMMANDS
   help                                     Show this help
@@ -1123,6 +1459,65 @@ COMMANDS
                                            Delete several records in one write
   delete-records <file.crow> --where JSON --yes [--table NAME]
                                            Delete every matching record (requires --yes)
+  list-views <file.crow> [--table NAME]    Show a table's views with their settings, and the
+                                           charts on its dashboards
+  create-view <file.crow> <name> <type> [settings] [--table NAME]
+                                           Add a view: ${VIEW_TYPES.join(', ')}.
+                                           See VIEW SETTINGS. A dashboard starts out empty.
+  update-view <file.crow> <view> [--rename NEW] [settings] [--table NAME]
+                                           Rename a view or change its settings; the ones not
+                                           given stay as they are. Its type can't be changed.
+  delete-view <file.crow> <view> [--table NAME]
+                                           Delete a view, and any charts on it. Records aren't
+                                           touched. A table always keeps at least one view.
+  add-chart <file.crow> <type> [settings] [--view NAME] [--table NAME]
+                                           Add a chart to a dashboard: ${CHART_TYPES.join(', ')}.
+                                           See CHART SETTINGS. --view names the dashboard, and
+                                           can be omitted when the table has only one.
+  update-chart <file.crow> <chart> [--type TYPE] [settings] [--view NAME] [--table NAME]
+                                           Change a chart; the settings not given stay as they
+                                           are. <chart> is its id (unique prefixes work) or title.
+  delete-chart <file.crow> <chart> [--view NAME] [--table NAME]
+                                           Delete a chart
+
+VIEW SETTINGS (create-view, update-view)
+  An empty value ("") clears a setting. Fields go by name; a list of them is separated by
+  commas, or is a JSON array if a name has a comma in it.
+  --filter JSON             all views: which records it shows, as
+                            '[{"field":"Status","operator":"is","value":"Done"}]', with the
+                            operators listed under add-field. Replaces the filters it had.
+                            On a dashboard it applies to every chart.
+  --filter-match all|any    all views: whether every rule has to match (default) or just one
+  --sort FIELDS             all but dashboard: like list-records, "Due,-Priority"
+  --hide FIELDS             all but dashboard: the fields not to show; replaces the list it had
+  --order FIELDS            all but dashboard: these fields first, then the rest
+  --group-by FIELD          table: any field but one holding files. kanban: the select field
+                            its columns come from (default: the table's first)
+  --cover FIELD             kanban, gallery, calendar: the image or video field on its cards
+                            (default: the first for a gallery, none for the others)
+  --date FIELD              calendar: the date field that places records (default: the first)
+  --mode NAME               calendar: ${CALENDAR_MODES.join(', ')}
+  --row-height NAME         table: ${ROW_HEIGHTS.join(', ')}
+  --freeze N                table: how many columns stay put when scrolling sideways (default 1)
+
+CHART SETTINGS (add-chart, update-chart)
+  An empty value ("") clears a setting. A chart that couldn't be drawn is refused.
+  metric is one number over all records; the other types group them. line suits dates,
+  bar long names, and donut parts of a whole.
+  --aggregate NAME          ${CHART_AGGREGATES.join(', ')} (default count, of
+                            records). A donut takes only ${aggregatesFor('donut').map((info) => info.key).join(' or ')}.
+  --field NAME              the number field to read; needed by all but count
+  --group-by FIELD          needed by all but metric: any field but one holding files
+  --date-grain NAME         ${CHART_DATE_GRAINS.join(', ')} (default month), when grouped or paged by a date
+  --page-by FIELD           a date field, to show one such period at a time
+  --sort NAME               ${CHART_SORTS.join(', ')} (default valueDesc); not
+                            when grouped by a date, which is always in date order
+  --limit N                 most groups to show, 2 to 100 (default 8; a donut shows 6 at most).
+                            The smallest others are added up as "Other"; dates are paged.
+  --title TEXT              default: what it measures, like "Sum of Price by Status"
+  --size half|full          its width on the dashboard (default half)
+  --position N              its place on the dashboard, from 1 (default last)
+  --filter, --filter-match  as for views, on top of the dashboard's own filters
 
 QUERIES (--where)
   Every field named has to match. Instead of a value, a field can be given an object of
@@ -1190,6 +1585,11 @@ EXAMPLES
   crow add-field tasks.crow "Task count" rollup --table People --through Table
   crow add-field tasks.crow Added createdTime --date-format slashTime
   crow add-record tasks.crow '{"Name":"Ship 1.0","Owner":"Ada"}'
+  crow create-view tasks.crow Board kanban --group-by Status --table Table
+  crow create-view tasks.crow Overdue table --sort Due --filter '[{"field":"Due","operator":"lt","value":"today"}]' --table Table
+  crow create-view tasks.crow Overview dashboard --table Table
+  crow add-chart tasks.crow donut --group-by Status --table Table
+  crow add-chart tasks.crow line --group-by Due --date-grain week --size full --table Table
 `
 
 // ---------------------------------------------------------------------------
@@ -1392,6 +1792,126 @@ const commands = {
       return schemaOf(project, tableById(project, table.id))
     })
     output(schema)
+  },
+
+  async 'list-views'({ positional, flags }) {
+    const project = await resolveProject(positional[0] ?? fail('Usage: list-views <file.crow> [--table NAME]'))
+    const table = resolveTable(project, flags.table)
+    output({
+      project: project.name,
+      table: table.name,
+      views: table.views.map((view) => viewSchema(project, table, view))
+    })
+  },
+
+  async 'create-view'({ positional, flags }) {
+    const [ref, name, type] = positional
+    if (!ref || !name || !type) fail(`Usage: create-view <file.crow> <name> <${VIEW_TYPES.join('|')}> [settings] [--table NAME]`)
+    if (!VIEW_TYPES.includes(type)) fail(`Unknown view type "${type}". Valid types: ${VIEW_TYPES.join(', ')}`)
+    checkFlags(flags, VIEW_FLAGS[type], `a ${type} view`)
+    const created = await mutateProject(ref, (project) => {
+      const table = resolveTable(project, flags.table)
+      assertViewNameFree(table, name)
+      const view = newView(type, name.trim())
+      const firstOf = (accepts) => table.fields.find(accepts)?.id
+      if (type === 'kanban') view.config.groupByFieldId = firstOf((f) => f.type === 'select')
+      if (type === 'gallery') view.config.coverFieldId = firstOf(isCoverField)
+      if (type === 'calendar') view.config.dateFieldId = firstOf((f) => f.type === 'date') ?? firstOf(isCalendarField)
+      applyViewFlags(project, table, view, flags)
+      if (type === 'kanban' && !view.config.groupByFieldId) {
+        fail(`A kanban view makes its columns from a select field, and ${flags['group-by'] === '' ? 'was given none' : `"${table.name}" has none`}`)
+      }
+      if (type === 'calendar' && !firstOf(isCalendarField)) {
+        fail(`A calendar view needs a date field, and "${table.name}" has none`)
+      }
+      table.views.push(view)
+      return { table: table.name, view: viewSchema(project, table, view) }
+    })
+    output(created)
+  },
+
+  async 'update-view'({ positional, flags }) {
+    const [ref, name] = positional
+    const { table: _table, ...changes } = flags
+    if (!ref || !name || Object.keys(changes).length === 0) {
+      fail('Usage: update-view <file.crow> <view> [--rename NEW] [settings] [--table NAME]')
+    }
+    const updated = await mutateProject(ref, (project) => {
+      const table = resolveTable(project, flags.table)
+      const view = resolveView(table, name)
+      checkFlags(flags, ['rename', ...VIEW_FLAGS[view.type]], `a ${view.type} view`)
+      if (view.type === 'kanban' && flags['group-by'] === '') {
+        fail('A kanban view makes its columns from a select field, so it has to have one')
+      }
+      if ('rename' in flags) {
+        assertViewNameFree(table, flags.rename, view)
+        view.name = flags.rename.trim()
+      }
+      applyViewFlags(project, table, view, flags)
+      return { table: table.name, view: viewSchema(project, table, view) }
+    })
+    output(updated)
+  },
+
+  async 'delete-view'({ positional, flags }) {
+    const [ref, name] = positional
+    if (!ref || !name) fail('Usage: delete-view <file.crow> <view> [--table NAME]')
+    const deleted = await mutateProject(ref, (project) => {
+      const table = resolveTable(project, flags.table)
+      const view = resolveView(table, name)
+      // Matches the app: a table always keeps at least one view.
+      if (table.views.length <= 1) fail(`"${view.name}" is the only view of "${table.name}", which needs at least one`)
+      const schema = viewSchema(project, table, view)
+      table.views = table.views.filter((v) => v !== view)
+      return { table: table.name, deleted: schema }
+    })
+    output(deleted)
+  },
+
+  async 'add-chart'({ positional, flags }) {
+    const [ref, type] = positional
+    if (!ref || !type) fail(`Usage: add-chart <file.crow> <${CHART_TYPES.join('|')}> [settings] [--view NAME] [--table NAME]`)
+    checkFlags(flags, ['view', ...CHART_FLAGS], 'a chart')
+    const added = await mutateProject(ref, (project) => {
+      const table = resolveTable(project, flags.table)
+      const view = resolveDashboard(table, flags.view)
+      const blank = { id: uuid(), name: '', aggregate: 'count', filters: [], filterMatch: 'all' }
+      const chart = chartWith(project, table, blank, type, flags)
+      view.config.charts = placeChart(view.config.charts, chart, flags)
+      return { table: table.name, view: view.name, chart: chartSchema(project, table, chart) }
+    })
+    output(added)
+  },
+
+  async 'update-chart'({ positional, flags }) {
+    const [ref, name] = positional
+    const { table: _table, view: _view, ...changes } = flags
+    if (!ref || !name || Object.keys(changes).length === 0) {
+      fail('Usage: update-chart <file.crow> <chart> [--type TYPE] [settings] [--view NAME] [--table NAME]')
+    }
+    checkFlags(flags, ['view', 'type', ...CHART_FLAGS], 'a chart')
+    const updated = await mutateProject(ref, (project) => {
+      const table = resolveTable(project, flags.table)
+      const view = resolveDashboard(table, flags.view)
+      const current = resolveChart(table, view, name)
+      const chart = chartWith(project, table, current, flags.type ?? current.type, flags)
+      view.config.charts = placeChart(view.config.charts, chart, flags)
+      return { table: table.name, view: view.name, chart: chartSchema(project, table, chart) }
+    })
+    output(updated)
+  },
+
+  async 'delete-chart'({ positional, flags }) {
+    const [ref, name] = positional
+    if (!ref || !name) fail('Usage: delete-chart <file.crow> <chart> [--view NAME] [--table NAME]')
+    const deleted = await mutateProject(ref, (project) => {
+      const table = resolveTable(project, flags.table)
+      const view = resolveDashboard(table, flags.view)
+      const chart = resolveChart(table, view, name)
+      view.config.charts = view.config.charts.filter((c) => c !== chart)
+      return { table: table.name, view: view.name, deleted: chartSchema(project, table, chart) }
+    })
+    output(deleted)
   },
 
   async 'list-records'({ positional, flags }) {

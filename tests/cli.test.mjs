@@ -289,3 +289,160 @@ test('a rollup filter is checked against the field it filters by', async () => {
   assert.match(await failure(...add('X', { field: 'Title', operator: 'contains' })), /needs a "value"/)
   assert.match(await failure(...add('X', { field: 'Due', operator: 'lt', value: 'soon' })), /compared with a date/)
 })
+
+/** A table with one field of each kind that views and charts tell apart. */
+async function sales() {
+  const path = join(root, `Sales ${++count}.crow`)
+  await crow('create-project', path, '--table', 'Orders', '--fields', [
+    { name: 'Title', type: 'text' },
+    { name: 'Status', type: 'select', choices: ['Open', 'Paid'] },
+    { name: 'Price', type: 'number' },
+    { name: 'Date', type: 'date' },
+    { name: 'Photo', type: 'image' },
+    { name: 'Size, cm', type: 'number' }
+  ])
+  const read = async () => JSON.parse(await fs.readFile(join(path, 'data.json'), 'utf-8')).tables[0]
+  const views = async () => (await crow('list-views', path)).views
+  return { path, read, views }
+}
+
+test('views are created with the settings that suit their type', async () => {
+  const { path, read, views } = await sales()
+  const { view } = await crow('create-view', path, 'Big', 'table', '--group-by', 'status', '--sort',
+    'Date,-Price', '--hide', ['Size, cm'], '--order', 'Title,Price', '--freeze', '2', '--row-height', 'tall',
+    '--filter', [{ field: 'Status', operator: 'isAnyOf', value: ['Paid'] }, { field: 'Price', operator: 'gt', value: 5 }],
+    '--filter-match', 'any')
+  const { id, ...settings } = view
+  assert.deepEqual(settings, {
+    name: 'Big', type: 'table', groupBy: 'Status', rowHeight: 'tall', freeze: 2, hide: ['Size, cm'],
+    order: ['Title', 'Price'], sort: ['Date', '-Price'],
+    filter: [{ field: 'Status', operator: 'isAnyOf', value: ['Paid'] }, { field: 'Price', operator: 'gt', value: 5 }],
+    filterMatch: 'any'
+  })
+  const table = await read()
+  const idOf = (name) => table.fields.find((f) => f.name === name).id
+  const { config } = table.views.find((v) => v.id === id)
+  assert.equal(config.groupByFieldId, idOf('Status'))
+  assert.deepEqual(config.sorts, [
+    { fieldId: idOf('Date'), direction: 'asc' },
+    { fieldId: idOf('Price'), direction: 'desc' }
+  ])
+  assert.deepEqual(config.filters[0].value, [table.fields[1].options.choices[1].id])
+
+  // Left unsaid, a view uses the first field it can.
+  await crow('create-view', path, 'Board', 'kanban')
+  await crow('create-view', path, 'Covers', 'gallery')
+  await crow('create-view', path, 'When', 'calendar', '--mode', 'week')
+  const [, , board, covers, when] = await views()
+  assert.equal(board.groupBy, 'Status')
+  assert.equal(covers.cover, 'Photo')
+  assert.deepEqual([when.date, when.mode], ['Date', 'week'])
+})
+
+test('updating a view changes only what is named, and an empty value clears it', async () => {
+  const { path, read } = await sales()
+  await crow('create-view', path, 'Late', 'table', '--group-by', 'Status', '--sort', 'Date', '--hide', 'Photo')
+  // Settings only the app has stay put.
+  const file = join(path, 'data.json')
+  const project = JSON.parse(await fs.readFile(file, 'utf-8'))
+  Object.assign(project.tables[0].views[1].config, { columnWidths: { x: 90 }, collapsedGroups: ['g'] })
+  await fs.writeFile(file, JSON.stringify(project))
+  const { view } = await crow('update-view', path, 'late', '--rename', 'Overdue', '--sort', '')
+  assert.deepEqual([view.name, view.groupBy, view.hide, view.sort], ['Overdue', 'Status', ['Photo'], undefined])
+  assert.deepEqual((await read()).views[1].config.collapsedGroups, ['g'])
+  const cleared = await crow('update-view', path, 'Overdue', '--group-by', '', '--hide', '')
+  assert.deepEqual([cleared.view.groupBy, cleared.view.hide], [null, undefined])
+  const { config } = (await read()).views[1]
+  assert.deepEqual([config.columnWidths, config.collapsedGroups], [{ x: 90 }, undefined])
+  await crow('delete-view', path, 'Overdue')
+  assert.match(await failure('delete-view', path, 'Table'), /only view/)
+})
+
+test('charts are added, found by title, changed, moved and deleted', async () => {
+  const { path, read, views } = await sales()
+  await crow('create-view', path, 'Overview', 'dashboard')
+  await crow('add-chart', path, 'metric', '--aggregate', 'sum', '--field', 'Price')
+  await crow('add-chart', path, 'column', '--group-by', 'Status', '--page-by', 'Date', '--date-grain', 'week')
+  const { chart } = await crow('add-chart', path, 'line', '--group-by', 'Date', '--position', '1', '--size', 'full',
+    '--filter', [{ field: 'Status', value: 'Paid' }])
+  assert.deepEqual({ ...chart, id: '' }, {
+    id: '', title: 'Records by Date', type: 'line', aggregate: 'count', groupBy: 'Date', dateGrain: 'month', limit: 8,
+    size: 'full', filter: [{ field: 'Status', operator: 'is', value: 'Paid' }], filterMatch: 'all'
+  })
+  const titles = async () => (await views())[1].charts.map((c) => c.title)
+  assert.deepEqual(await titles(), ['Records by Date', 'Sum of Price', 'Records by Status'])
+
+  // Turning into a type that groups nothing drops what grouped it.
+  const metric = await crow('update-chart', path, 'records by status', '--type', 'metric', '--title', 'Orders')
+  assert.deepEqual([metric.chart.title, metric.chart.groupBy, metric.chart.pageBy, metric.chart.limit],
+    ['Orders', undefined, undefined, undefined])
+  const counted = await crow('update-chart', path, 'Sum of Price', '--aggregate', 'count', '--position', '9')
+  assert.equal(counted.chart.field, undefined)
+  await crow('update-chart', path, chart.id.slice(0, 8), '--filter', '')
+  assert.deepEqual((await read()).views[1].config.charts[0].filters, [])
+  assert.deepEqual(await titles(), ['Records by Date', 'Orders', 'Records'])
+  await crow('delete-chart', path, 'Orders')
+  await crow('delete-field', path, 'Date')
+  const [broken] = (await views())[1].charts
+  assert.match(broken.issue, /group by/)
+})
+
+test('views and charts that wouldn’t work are refused, and nothing is written', async () => {
+  const { path } = await sales()
+  await crow('create-table', path, 'Plain', '--fields', [{ name: 'Name', type: 'text' }])
+  const t = ['--table', 'Orders']
+  assert.match(await failure('add-chart', path, 'bar', ...t), /no dashboard/)
+  await crow('create-view', path, 'One', 'dashboard', ...t)
+  await crow('add-chart', path, 'bar', '--group-by', 'Status', ...t)
+  await crow('add-chart', path, 'column', '--group-by', 'Status', ...t)
+  const file = join(path, 'data.json')
+  const before = await fs.readFile(file, 'utf-8')
+  const refused = [
+    [/pass --table/, 'list-views', path],
+    [/Unknown view type/, 'create-view', path, 'X', 'grid', ...t],
+    [/already has a view/, 'create-view', path, 'one', 'table', ...t],
+    [/has none/, 'create-view', path, 'X', 'kanban', '--table', 'Plain'],
+    [/needs a date field/, 'create-view', path, 'X', 'calendar', '--table', 'Plain'],
+    [/select field/, 'create-view', path, 'X', 'kanban', '--group-by', 'Price', ...t],
+    [/isn't a setting of a gallery view/, 'create-view', path, 'X', 'gallery', '--group-by', 'Status', ...t],
+    [/--groupby isn't a setting/, 'create-view', path, 'X', 'table', '--groupby', 'Status', ...t],
+    [/--sort needs a value/, 'create-view', path, 'X', 'table', '--sort', ...t],
+    [/can't be hidden/, 'create-view', path, 'X', 'gallery', '--hide', 'Title', ...t],
+    [/whole number/, 'create-view', path, 'X', 'table', '--freeze', '1.5', ...t],
+    [/No view named/, 'update-view', path, 'Nope', '--sort', 'Date', ...t],
+    [/is a table view/, 'add-chart', path, 'metric', '--view', 'Table', ...t],
+    [/Unknown chart type/, 'add-chart', path, 'pie', ...t],
+    [/--group-by <name>/, 'add-chart', path, 'bar', ...t],
+    [/needs a number field/, 'add-chart', path, 'metric', '--aggregate', 'sum', ...t],
+    [/reads no field/, 'add-chart', path, 'metric', '--field', 'Price', ...t],
+    [/"Title" is a text field/, 'add-chart', path, 'metric', '--aggregate', 'sum', '--field', 'Title', ...t],
+    [/slices have to add up/, 'add-chart', path, 'donut', '--group-by', 'Status', '--aggregate', 'average', '--field', 'Price', ...t],
+    [/--group-by would do nothing/, 'add-chart', path, 'metric', '--group-by', 'Status', ...t],
+    [/--sort would do nothing/, 'add-chart', path, 'line', '--group-by', 'Date', '--sort', 'valueAsc', ...t],
+    [/--date-grain would do nothing/, 'add-chart', path, 'bar', '--group-by', 'Status', '--date-grain', 'day', ...t],
+    [/from 2 to 100/, 'add-chart', path, 'bar', '--group-by', 'Status', '--limit', '1', ...t],
+    [/2 charts on "One" are titled/, 'delete-chart', path, 'Records by Status', ...t]
+  ]
+  await Promise.all(refused.map(async ([message, ...args]) => assert.match(await failure(...args), message)))
+  assert.equal(await fs.readFile(file, 'utf-8'), before)
+  await crow('create-view', path, 'Two', 'dashboard', ...t)
+  assert.match(await failure('add-chart', path, 'metric', ...t), /pass --view/)
+})
+
+test('filters read back can be given again, linked records included', async () => {
+  const { path } = await tasks()
+  const t = ['--table', 'Tasks']
+  const filter = [
+    { field: 'Owner', operator: 'contains', value: 'Ada' },
+    { field: 'Status', operator: 'is', value: 'Todo' },
+    { field: 'Title', operator: 'isNotEmpty' }
+  ]
+  const { view } = await crow('create-view', path, 'Hers', 'table', '--filter', filter, ...t)
+  assert.deepEqual(view.filter, filter)
+  // A name two people share can't stand for either, so the id is given.
+  await crow('add-record', path, { Name: 'Ada' }, '--table', 'People')
+  const [, hers] = (await crow('list-views', path, ...t)).views
+  assert.match(hers.filter[0].value, /^[0-9a-f-]{36}$/)
+  const again = await crow('update-view', path, 'Hers', '--filter', hers.filter, ...t)
+  assert.deepEqual(again.view.filter, hers.filter)
+})

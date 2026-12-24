@@ -49,6 +49,13 @@ custom tool/MCP wrapper or a `CLAUDE.md` / `AGENTS.md` snippet).
 | `add-field <file.crow> <name> <type> [--choices "A,B,C"] [--link-table NAME]` | Add a field |
 | `update-field <file.crow> <name> [--rename NEW] [--add-choices "A,B"] [--rename-choice "OLD=NEW"]` | Rename a field or change its choices |
 | `delete-field <file.crow> <name>` | Remove a field everywhere |
+| `list-views <file.crow>` | Views with their settings and charts |
+| `create-view <file.crow> <name> <type> [settings]` | Add a table, kanban, gallery, calendar or dashboard view |
+| `update-view <file.crow> <view> [--rename NEW] [settings]` | Rename a view or change its settings |
+| `delete-view <file.crow> <view>` | Delete a view (never the table's last) |
+| `add-chart <file.crow> <type> [settings]` | Add a metric, bar, column, line or donut chart to a dashboard |
+| `update-chart <file.crow> <chart> [--type TYPE] [settings]` | Change a chart |
+| `delete-chart <file.crow> <chart>` | Delete a chart |
 | `list-records <file.crow> [--where JSON] [--sort FIELDS] [--limit N] [--offset N]` | Query records |
 | `get-record <file.crow> <record-id>` | Show one record |
 | `add-record <file.crow> <values-json>` | Create one record (or an array of them) |
@@ -86,8 +93,8 @@ crow update-records tasks.crow --where '{"Status":"Doing"}' --set '{"Status":"Do
 ## Tables
 
 A document holds one or more tables, each with its own fields, records and
-views. Every field/record command takes `--table <name or id>`; it can be
-omitted when the document has a single table, and is **required** once it has
+views. Every field, record, view and chart command takes `--table <name or id>`;
+it can be omitted when the document has a single table, and is **required** once it has
 several — rather than guess, the CLI refuses and lists the tables, so a script
 can't silently write into the wrong one.
 
@@ -96,6 +103,44 @@ crow create-table tasks.crow People --fields '[{"name":"Name","type":"text"}]'
 crow add-record tasks.crow '{"Name":"Ada"}' --table People
 crow list-records tasks.crow --table People
 ```
+
+## Views and dashboards
+
+A view is created by name and type, with its settings as flags. `update-view`
+takes the same ones and leaves the rest alone; an empty value clears one:
+
+```bash
+crow create-view tasks.crow Board kanban --group-by Status --hide Notes
+crow create-view tasks.crow Overdue table --sort "Due,-Priority" \
+  --filter '[{"field":"Due","operator":"lt","value":"today"}]'
+crow update-view tasks.crow Overdue --rename Late --group-by Owner --sort ""
+```
+
+| Setting | Views |
+| --- | --- |
+| `--filter JSON`, `--filter-match all\|any` | all |
+| `--sort FIELDS`, `--hide FIELDS`, `--order FIELDS` | all but dashboard |
+| `--group-by FIELD` | table, kanban |
+| `--cover FIELD` | kanban, gallery, calendar |
+| `--date FIELD`, `--mode month\|week\|day` | calendar |
+| `--row-height NAME`, `--freeze N` | table |
+
+Charts go on a dashboard, which starts out empty. `--view` says which one, and
+can be left out when the table has a single dashboard:
+
+```bash
+crow create-view sales.crow Overview dashboard
+crow add-chart sales.crow metric --aggregate sum --field Price --title Revenue
+crow add-chart sales.crow line --aggregate sum --field Price --group-by Date --date-grain month --size full
+crow add-chart sales.crow donut --group-by Status --filter '[{"field":"Date","operator":"within","value":"thisYear"}]'
+crow update-chart sales.crow Revenue --aggregate average --position 2
+```
+
+A chart is found by its id or by the title on its card. One that couldn't be
+drawn — a sum with no number field, a donut of averages — is refused, and so is
+a setting that would do nothing. `list-views` shows every setting under the
+name of its flag. Color rules, column widths, footer summaries and image aspect
+ratios are only set in the app; the CLI keeps them as they are.
 
 ## Linking tables
 

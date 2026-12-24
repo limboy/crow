@@ -9,7 +9,13 @@ import {
   startOfWeek
 } from 'date-fns'
 import { ChartBar, ChartColumn, ChartLine, ChartPie, Hash, type LucideIcon } from 'lucide-react'
-import { rollupResultKind } from '@shared/filterRecords'
+import {
+  ADDITIVE_AGGREGATES,
+  chartIssue,
+  DEFAULT_CHART_LIMIT,
+  isDateGroupField,
+  MAX_DONUT_SLICES
+} from '@shared/chartSpec'
 import type {
   ChartAggregate,
   ChartDateGrain,
@@ -27,13 +33,25 @@ import {
   choicesByIds,
   fieldDateParts,
   formatNumberValue,
-  isTimestampField,
   linkedRecordIds,
   recordLabel,
   relationTable
 } from './fields'
 import { applyFilters, groupRecords } from './derive'
 import { numberValues } from './summary'
+
+export {
+  aggregatesFor,
+  canAggregate,
+  canGroupBy,
+  chartIssue,
+  chartMeasureLabel,
+  chartTitle,
+  DEFAULT_CHART_LIMIT,
+  isDateGroupField,
+  tidyChart,
+  withValidAggregate
+} from '@shared/chartSpec'
 
 /**
  * Everything a dashboard chart needs between the records a view shows and the
@@ -64,26 +82,6 @@ export function chartTypeInfo(type: ChartType): ChartTypeInfo {
   return CHART_TYPES.find((info) => info.type === type) ?? CHART_TYPES[0]
 }
 
-export interface ChartAggregateInfo {
-  key: ChartAggregate
-  label: string
-  /** Prefixed to the value field's name in a chart's subtitle. */
-  short: string
-}
-
-export const CHART_AGGREGATES: ChartAggregateInfo[] = [
-  { key: 'count', label: 'Count of records', short: 'Records' },
-  { key: 'sum', label: 'Sum', short: 'Sum of' },
-  { key: 'average', label: 'Average', short: 'Average' },
-  { key: 'median', label: 'Median', short: 'Median' },
-  { key: 'min', label: 'Min', short: 'Min' },
-  { key: 'max', label: 'Max', short: 'Max' }
-]
-
-function chartAggregateInfo(key: ChartAggregate): ChartAggregateInfo {
-  return CHART_AGGREGATES.find((info) => info.key === key) ?? CHART_AGGREGATES[0]
-}
-
 export interface ChartDateGrainInfo {
   value: ChartDateGrain
   label: string
@@ -107,31 +105,6 @@ export const CHART_SIZES: { value: ChartSize; label: string }[] = [
   { value: 'full', label: 'Full width' }
 ]
 
-/** Measures that add up across slices. A donut's ring stands for a whole, and
- *  averages, medians and extremes don't make one between them. */
-const ADDITIVE_AGGREGATES: ChartAggregate[] = ['count', 'sum']
-
-/** The measures a chart type can show truthfully. */
-export function aggregatesFor(type: ChartType): ChartAggregateInfo[] {
-  return type === 'donut'
-    ? CHART_AGGREGATES.filter((info) => ADDITIVE_AGGREGATES.includes(info.key))
-    : CHART_AGGREGATES
-}
-
-/** The chart with a measure its type can show: an averaging donut becomes a
- *  summing one, which keeps the field it reads. */
-export function withValidAggregate(spec: ChartSpec): ChartSpec {
-  return aggregatesFor(spec.type).some((info) => info.key === spec.aggregate)
-    ? spec
-    : { ...spec, aggregate: 'sum' }
-}
-
-/** Buckets a chart plots before it starts folding or trimming. */
-export const DEFAULT_CHART_LIMIT = 8
-
-/** Slices past this stop being readable as shares of a circle. */
-const MAX_DONUT_SLICES = 6
-
 /** Key of the bucket a chart folds its smallest categories into. */
 const OTHER_BUCKET_KEY = '__other__'
 
@@ -150,59 +123,6 @@ export function chartColor(colorIndex: number): string {
  *  carries the magnitude, so shading bars by value would spend the colour
  *  channel on information the chart shows twice. */
 export const CHART_SERIES_COLOR = chartColor(0)
-
-/** Fields whose values make sense as categories. Media fields don't: a bucket
- *  per file url says nothing. */
-export function canGroupBy(field: Field): boolean {
-  switch (field.type) {
-    case 'image':
-    case 'audio':
-    case 'video':
-    case 'attachment':
-      return false
-    default:
-      return true
-  }
-}
-
-/** Fields an aggregate other than `count` can read. */
-export function canAggregate(field: Field): boolean {
-  if (field.type === 'number' || field.type === 'rating' || field.type === 'formula') return true
-  return field.type === 'rollup' && rollupResultKind(field) === 'number'
-}
-
-/** Whether a grouping field buckets onto a timeline rather than into
- *  categories — which decides the date-grain control, gap filling, and
- *  whether the tail folds into "Other" or is trimmed to the recent end. */
-export function isDateGroupField(field: Field | undefined): boolean {
-  if (!field) return false
-  if (field.type === 'date' || isTimestampField(field.type)) return true
-  return field.type === 'rollup' && rollupResultKind(field) === 'date'
-}
-
-/** What a chart still needs before it can draw anything, as a sentence for the
- *  card's prompt; undefined once it's ready. */
-export function chartIssue(spec: ChartSpec, fields: Field[]): string | undefined {
-  const groupField = fields.find((f) => f.id === spec.groupByFieldId)
-  if (spec.type !== 'metric' && !groupField) return 'Pick a field to group by'
-  if (withValidAggregate(spec) !== spec) {
-    return 'A donut can only show a count or a sum \u2014 edit the chart, or try a bar chart.'
-  }
-  if (spec.aggregate === 'count') return undefined
-  const valueField = fields.find((f) => f.id === spec.valueFieldId)
-  if (!valueField || !canAggregate(valueField)) {
-    return `Pick a number field to ${chartAggregateInfo(spec.aggregate).label.toLowerCase()}`
-  }
-  return undefined
-}
-
-/** The chart's subtitle: what its numbers measure. */
-export function chartMeasureLabel(spec: ChartSpec, fields: Field[]): string {
-  const info = chartAggregateInfo(spec.aggregate)
-  if (spec.aggregate === 'count') return 'Records'
-  const valueField = fields.find((f) => f.id === spec.valueFieldId)
-  return valueField ? `${info.short} ${valueField.name}` : info.label
-}
 
 export interface ChartBucket {
   /** Stable within a chart — a choice id, an ISO date prefix, or the bucket's
@@ -778,16 +698,6 @@ function niceStep(rough: number): number {
   const scaled = rough / power
   const step = scaled <= 1 ? 1 : scaled <= 2 ? 2 : scaled <= 5 ? 5 : 10
   return step * power
-}
-
-/** A chart's own name, falling back to what it measures so an unnamed tile
- *  still says what it is. */
-export function chartTitle(spec: ChartSpec, fields: Field[]): string {
-  const trimmed = spec.name.trim()
-  if (trimmed) return trimmed
-  const groupField = fields.find((f) => f.id === spec.groupByFieldId)
-  const measure = chartMeasureLabel(spec, fields)
-  return groupField ? `${measure} by ${groupField.name}` : measure
 }
 
 /** The grouping field's label for a chart's category axis. */

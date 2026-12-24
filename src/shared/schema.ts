@@ -1,9 +1,17 @@
 import type {
+  CalendarViewConfig,
+  ChartAggregate,
+  ChartDateGrain,
+  ChartSize,
+  ChartSort,
+  ChartType,
   ChoiceColor,
   DateFormat,
   FieldType,
   NumberFormatStyle,
-  RollupAggregate
+  RollupAggregate,
+  RowHeight,
+  ViewType
 } from './types'
 
 /** The values of a string union, in the order written. Spelled out as a record
@@ -74,4 +82,63 @@ export const CHOICE_COLORS = members<ChoiceColor>({
   indigo: true,
   purple: true,
   pink: true
+})
+
+export const VIEW_TYPES = members<ViewType>({
+  table: true,
+  kanban: true,
+  gallery: true,
+  calendar: true,
+  dashboard: true
+})
+
+/** How tall a table view's rows are. */
+export const ROW_HEIGHTS = members<RowHeight>({
+  short: true,
+  medium: true,
+  tall: true,
+  extraTall: true
+})
+
+/** How much a calendar view shows at once. */
+export const CALENDAR_MODES = members<NonNullable<CalendarViewConfig['mode']>>({
+  month: true,
+  week: true,
+  day: true
+})
+
+export const CHART_TYPES = members<ChartType>({
+  metric: true,
+  bar: true,
+  column: true,
+  line: true,
+  donut: true
+})
+
+/** How a chart makes one number of the records in a bucket. */
+export const CHART_AGGREGATES = members<ChartAggregate>({
+  count: true,
+  sum: true,
+  average: true,
+  median: true,
+  min: true,
+  max: true
+})
+
+export const CHART_DATE_GRAINS = members<ChartDateGrain>({
+  day: true,
+  week: true,
+  month: true,
+  year: true
+})
+
+export const CHART_SORTS = members<ChartSort>({
+  category: true,
+  valueDesc: true,
+  valueAsc: true
+})
+
+export const CHART_SIZES = members<ChartSize>({
+  half: true,
+  full: true
 })
