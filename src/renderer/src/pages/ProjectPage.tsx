@@ -189,7 +189,6 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
             <div className="flex-1" />
             <Separator orientation="vertical" className="mr-1 !h-4" />
             <HistoryButtons history={history} />
-            <Separator orientation="vertical" className="mx-1 !h-4" />
           </PageHeader>
 
           <SaveErrorBanner projectId={id} />

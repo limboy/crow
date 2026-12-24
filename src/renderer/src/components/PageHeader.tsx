@@ -22,15 +22,13 @@ export function PageHeader({
   return (
     <header
       className={cn(
-        'titlebar-drag flex h-12 shrink-0 items-center gap-1 border-b px-2 transition-[padding] duration-200 ease-out',
+        'titlebar-drag flex h-12 shrink-0 items-center gap-1 border-b pr-2.5 pl-2 transition-[padding] duration-200 ease-out',
         standalone ? isMac && 'pl-20' : !sidebarOpen && (isMac ? 'pl-29.5' : 'pl-10'),
         className
       )}
     >
       {children}
-      <div className="ml-auto flex shrink-0 items-center gap-1">
-        <UpdateButton />
-      </div>
+      <UpdateButton />
     </header>
   )
 }

@@ -211,7 +211,6 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
                   variant="ghost"
                   size="icon"
                   className="size-7 text-muted-foreground"
-                  title="Add to workspace"
                 >
                   <Plus className="size-4" />
                   <span className="sr-only">Add to workspace</span>
