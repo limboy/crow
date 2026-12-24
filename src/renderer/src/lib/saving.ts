@@ -93,11 +93,13 @@ async function save(state: DocumentState, id: string): Promise<boolean> {
   state.stale = false // saving compares notes with the file anyway
   try {
     const merged = await window.api.saveProject(sent)
+    if (documents.get(id) !== state) return false
     if (merged) adopt(state, id, sent, merged)
     state.synced = merged ?? sent
     setError(state, null)
     return true
   } catch (err) {
+    if (documents.get(id) !== state) return false
     state.dirty = true
     setError(state, describeError(err))
     schedule(state, id, RETRY_DELAY_MS)
@@ -109,6 +111,7 @@ async function reload(state: DocumentState, id: string): Promise<boolean> {
   state.stale = false
   try {
     const fetched = await window.api.getProject(id)
+    if (documents.get(id) !== state) return false
     adopt(state, id, state.synced ?? fetched, fetched)
     state.synced = fetched
     return true
@@ -144,6 +147,19 @@ export async function flushPendingSaves(): Promise<string | null> {
     if (state.dirty) failure = state.error
   }
   return failure
+}
+
+/** Releases a document's save/retry state after the window switches to another
+ *  document in-place. */
+export function releaseDocument(id: string): void {
+  const state = documents.get(id)
+  if (!state) return
+  clearTimeout(state.timer)
+  const hadError = state.error !== null
+  documents.delete(id)
+  if (hadError) {
+    for (const listener of listeners) listener()
+  }
 }
 
 /** The document was changed on disk by someone else, e.g. the CLI. */

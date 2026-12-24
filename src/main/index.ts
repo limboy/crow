@@ -8,6 +8,7 @@ import { registerVideoProtocol } from './video'
 import { registerAttachmentProtocol } from './attachments'
 import { initAutoUpdater } from './updater'
 import { refreshAppMenu } from './menu'
+import { disposeWorkspace } from './workspace'
 import { BUNDLE_EXT } from './archive'
 import {
   hasOpenDocuments,
@@ -66,6 +67,10 @@ if (!app.requestSingleInstanceLock()) {
     else if (!hasOpenDocuments()) showWelcome()
   })
 
+  app.on('child-process-gone', (_e, details) => {
+    console.error('[app] child-process-gone', details)
+  })
+
   app.whenReady().then(async () => {
     setRecentListener(refreshAppMenu)
     refreshAppMenu()
@@ -103,6 +108,10 @@ if (!app.requestSingleInstanceLock()) {
       quitReady = true
       app.quit()
     })
+  })
+
+  app.on('will-quit', () => {
+    disposeWorkspace()
   })
 
   app.on('window-all-closed', () => {

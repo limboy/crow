@@ -1,0 +1,243 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode
+} from 'react'
+import { useMatch, useNavigate } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
+import type { SwitchDocumentResult, WorkspaceAddResult, WorkspaceState } from '@shared/types'
+import { clearHistory } from '@/lib/history'
+import { releaseDocument } from '@/lib/saving'
+
+const SIDEBAR_OPEN_KEY = 'crow.sidebar.open'
+
+function readSidebarOpen(): boolean {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_OPEN_KEY)
+    return raw === null ? true : raw === 'true'
+  } catch {
+    return true
+  }
+}
+
+export interface WorkspaceContextValue {
+  sidebarOpen: boolean
+  setSidebarOpen: (open: boolean) => void
+  toggleSidebar: () => void
+  workspace: WorkspaceState
+  activeDocumentPath: string | null
+  switchingPath: string | null
+  switchToDocument: (path: string) => Promise<SwitchDocumentResult>
+  createDocumentInFolder: (folderPath: string) => Promise<SwitchDocumentResult>
+  addDroppedPaths: (
+    paths: string[],
+    options?: { openSingleDocument?: boolean }
+  ) => Promise<WorkspaceAddResult>
+  pickFolder: () => Promise<WorkspaceAddResult>
+  pickDocument: () => Promise<WorkspaceAddResult>
+  removeItem: (path: string) => Promise<void>
+}
+
+const WorkspaceContext = createContext<WorkspaceContextValue | null>(null)
+
+export function WorkspaceProvider({ children }: { children: ReactNode }): React.JSX.Element {
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const projectMatch = useMatch('/project/:id')
+  const activeDocumentId = projectMatch?.params.id ?? null
+
+  const [sidebarOpen, setSidebarOpenState] = useState<boolean>(readSidebarOpen)
+  const [workspace, setWorkspace] = useState<WorkspaceState>({ items: [] })
+  const [activeDocumentPath, setActiveDocumentPath] = useState<string | null>(null)
+  const [switchingPath, setSwitchingPath] = useState<string | null>(null)
+
+  const setSidebarOpen = useCallback((open: boolean) => {
+    setSidebarOpenState(open)
+    try {
+      localStorage.setItem(SIDEBAR_OPEN_KEY, String(open))
+    } catch {
+      // storage unavailable
+    }
+  }, [])
+
+  const toggleSidebar = useCallback(() => {
+    setSidebarOpenState((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem(SIDEBAR_OPEN_KEY, String(next))
+      } catch {
+        // storage unavailable
+      }
+      return next
+    })
+  }, [])
+
+  // Load workspace and stay in sync with filesystem/multi-window changes.
+  useEffect(() => {
+    let alive = true
+    const load = (): void => {
+      void window.api.getWorkspace().then((state) => {
+        if (alive) setWorkspace(state)
+      })
+    }
+    load()
+    const unsubscribe = window.api.onWorkspaceChanged(load)
+    return () => {
+      alive = false
+      unsubscribe()
+    }
+  }, [])
+
+  // View → Toggle Sidebar (⌘\ / Ctrl+\) from native menu.
+  useEffect(() => window.api.onToggleSidebar(toggleSidebar), [toggleSidebar])
+
+  // Track the current window's open document path so the active item highlights.
+  useEffect(() => {
+    if (!activeDocumentId) {
+      setActiveDocumentPath(null)
+      return
+    }
+    let alive = true
+    void window.api.getDocumentPath(activeDocumentId).then((path) => {
+      if (alive) setActiveDocumentPath(path)
+    })
+    const unsubscribe = window.api.onDocumentPathChanged((path) => {
+      if (alive) setActiveDocumentPath(path)
+    })
+    return () => {
+      alive = false
+      unsubscribe()
+    }
+  }, [activeDocumentId])
+
+  const completeSwitch = useCallback(
+    (previousId: string | null, result: SwitchDocumentResult): SwitchDocumentResult => {
+      if (result.status === 'switched') {
+        if (previousId && previousId !== result.id) {
+          releaseDocument(previousId)
+          clearHistory(previousId)
+          queryClient.removeQueries({ queryKey: ['project', previousId] })
+        }
+        setActiveDocumentPath(result.path)
+        navigate(`/project/${result.id}`, { replace: true })
+      }
+      return result
+    },
+    [navigate, queryClient]
+  )
+
+  const switchToDocument = useCallback(
+    async (path: string): Promise<SwitchDocumentResult> => {
+      // Let any active inline cell editor commit on blur before flushing.
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur()
+        await Promise.resolve()
+      }
+      setSwitchingPath(path)
+      try {
+        const result = await window.api.switchDocument(path)
+        return completeSwitch(activeDocumentId, result)
+      } finally {
+        setSwitchingPath((current) => (current === path ? null : current))
+      }
+    },
+    [activeDocumentId, completeSwitch]
+  )
+
+  const createDocumentInFolder = useCallback(
+    async (folderPath: string): Promise<SwitchDocumentResult> => {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur()
+        await Promise.resolve()
+      }
+      const result = await window.api.newDocumentInFolder(folderPath)
+      return completeSwitch(activeDocumentId, result)
+    },
+    [activeDocumentId, completeSwitch]
+  )
+
+  const addDroppedPaths = useCallback(
+    async (
+      paths: string[],
+      options?: { openSingleDocument?: boolean }
+    ): Promise<WorkspaceAddResult> => {
+      const result = await window.api.addWorkspacePaths(paths)
+      setWorkspace(result.state)
+      if (result.added.length > 0) {
+        setSidebarOpen(true)
+        if (
+          options?.openSingleDocument &&
+          !activeDocumentId &&
+          result.added.length === 1 &&
+          result.added[0].kind === 'document'
+        ) {
+          void switchToDocument(result.added[0].path)
+        }
+      }
+      return result
+    },
+    [activeDocumentId, setSidebarOpen, switchToDocument]
+  )
+
+  const pickFolder = useCallback(async (): Promise<WorkspaceAddResult> => {
+    const result = await window.api.pickWorkspaceFolder()
+    setWorkspace(result.state)
+    if (result.added.length > 0) setSidebarOpen(true)
+    return result
+  }, [setSidebarOpen])
+
+  const pickDocument = useCallback(async (): Promise<WorkspaceAddResult> => {
+    const result = await window.api.pickWorkspaceDocument()
+    setWorkspace(result.state)
+    if (result.added.length > 0) setSidebarOpen(true)
+    return result
+  }, [setSidebarOpen])
+
+  const removeItem = useCallback(async (path: string): Promise<void> => {
+    const state = await window.api.removeWorkspaceItem(path)
+    setWorkspace(state)
+  }, [])
+
+  const value = useMemo<WorkspaceContextValue>(
+    () => ({
+      sidebarOpen,
+      setSidebarOpen,
+      toggleSidebar,
+      workspace,
+      activeDocumentPath,
+      switchingPath,
+      switchToDocument,
+      createDocumentInFolder,
+      addDroppedPaths,
+      pickFolder,
+      pickDocument,
+      removeItem
+    }),
+    [
+      sidebarOpen,
+      setSidebarOpen,
+      toggleSidebar,
+      workspace,
+      activeDocumentPath,
+      switchingPath,
+      switchToDocument,
+      createDocumentInFolder,
+      addDroppedPaths,
+      pickFolder,
+      pickDocument,
+      removeItem
+    ]
+  )
+
+  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
+}
+
+export function useWorkspace(): WorkspaceContextValue {
+  const ctx = useContext(WorkspaceContext)
+  if (!ctx) throw new Error('useWorkspace must be used within WorkspaceProvider')
+  return ctx
+}

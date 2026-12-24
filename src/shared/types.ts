@@ -381,6 +381,54 @@ export interface RecentDocument {
   displayPath: string
 }
 
+export interface WorkspaceDocumentItem {
+  kind: 'document'
+  /** Absolute path to the `.crow` document. */
+  path: string
+  /** File name without the `.crow` extension. */
+  name: string
+  /** `path` with the home directory shortened to `~`, for display. */
+  displayPath: string
+  /** True when a pinned document is currently missing on disk. */
+  missing?: boolean
+}
+
+export interface WorkspaceFolderItem {
+  kind: 'folder'
+  /** Absolute path to the directory. */
+  path: string
+  /** Folder name. */
+  name: string
+  /** `path` with the home directory shortened to `~`, for display. */
+  displayPath: string
+  /** True when a pinned folder is currently missing on disk. */
+  missing?: boolean
+  /** Child subfolders (containing `.crow` documents) and `.crow` documents. */
+  children: WorkspaceNode[]
+}
+
+export type WorkspaceNode = WorkspaceFolderItem | WorkspaceDocumentItem
+
+export interface WorkspaceState {
+  /** Top-level pinned folders and `.crow` documents in workspace order. */
+  items: WorkspaceNode[]
+}
+
+export interface WorkspaceAddResult {
+  state: WorkspaceState
+  /** Paths newly added (or already pinned) that are valid workspace items. */
+  added: Array<{ path: string; kind: 'folder' | 'document' }>
+  /** Number of dropped paths that were neither a folder nor a `.crow` document. */
+  ignored: number
+}
+
+export type SwitchDocumentResult =
+  | { status: 'switched'; id: string; path: string }
+  | { status: 'already-open'; id: string; path: string }
+  | { status: 'focused-other' }
+  | { status: 'cancelled' }
+  | { status: 'error' }
+
 export interface ContextMenuItem {
   id: string
   label: string
@@ -418,12 +466,38 @@ export interface Api {
   /** Opens `path` — or, without one, the `.crow` files the user picks — each
    *  in its own window. */
   openDocument: (path?: string) => Promise<void>
+  /** Switches the current window in-place to `path`, settling the current
+   *  document first. If `path` is open in another window, focuses it instead. */
+  switchDocument: (path: string) => Promise<SwitchDocumentResult>
+  /** Current on-disk path of an open document id, or null if not open. */
+  getDocumentPath: (id: string) => Promise<string | null>
   getRecentDocuments: () => Promise<RecentDocument[]>
   /** Registers a callback for when the recent list changes — a document was
    *  opened, or one was renamed or deleted on disk. Returns an unsubscribe. */
   onRecentDocumentsChanged: (callback: () => void) => () => void
   /** Shows a recent document in Finder. */
   revealDocument: (path: string) => Promise<void>
+  /** Workspace: pinned folders and `.crow` documents, scanned recursively. */
+  getWorkspace: () => Promise<WorkspaceState>
+  /** Adds dropped/chosen folder or `.crow` paths to the workspace. */
+  addWorkspacePaths: (paths: string[]) => Promise<WorkspaceAddResult>
+  /** Prompts to pick one or more folders and adds them to the workspace. */
+  pickWorkspaceFolder: () => Promise<WorkspaceAddResult>
+  /** Prompts to pick one or more `.crow` documents and adds them to the workspace. */
+  pickWorkspaceDocument: () => Promise<WorkspaceAddResult>
+  /** Removes a top-level pinned item from the workspace (never deletes files). */
+  removeWorkspaceItem: (path: string) => Promise<WorkspaceState>
+  /** Shows a workspace item in Finder / Explorer. */
+  revealWorkspaceItem: (path: string) => Promise<void>
+  /** Creates a new `.crow` document inside a workspace folder and switches to it. */
+  newDocumentInFolder: (folderPath: string) => Promise<SwitchDocumentResult>
+  /** Fires whenever workspace items or watched folder contents change. */
+  onWorkspaceChanged: (callback: () => void) => () => void
+  /** Fires when the user chooses View → Toggle Sidebar (⌘\). */
+  onToggleSidebar: (callback: () => void) => () => void
+  /** Resolves OS filesystem paths from the current drop event (captured in
+   *  preload before crossing contextBridge). */
+  getDroppedFilePaths: (files?: File[]) => string[]
   /** Reads the open document's project (named after its `.crow` file). */
   getProject: (id: string) => Promise<Project>
   /** Saves the project straight into its `.crow` document. If the document was
@@ -438,6 +512,8 @@ export interface Api {
   /** Fires with the document's new name after Save As, or after it's renamed
    *  outside the app; returns unsubscribe. */
   onDocumentRenamed: (callback: (name: string) => void) => () => void
+  /** Fires with the document's new path after Save As or a rename/move on disk. */
+  onDocumentPathChanged: (callback: (path: string) => void) => () => void
   /** How many projects an older version of Crow left in its data folder. */
   getLegacyProjectCount: () => Promise<number>
   /** Copies those projects out as `.crow` documents into a folder the user picks;

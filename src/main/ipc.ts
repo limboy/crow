@@ -13,10 +13,12 @@ import {
 } from './attachments'
 import { getReadyUpdateVersion, installReadyUpdate } from './updater'
 import { getDocumentProject, registerDocumentIpc } from './documents'
+import { registerWorkspaceIpc } from './workspace'
 import { countLegacyProjects, exportLegacyProjects } from './legacy'
 
 export function registerIpc(): void {
   registerDocumentIpc()
+  registerWorkspaceIpc()
   ipcMain.handle('projects:get', (_e, id: string) => getDocumentProject(id))
   ipcMain.handle('projects:save', (_e, project: Project) => saveProject(project))
   ipcMain.handle('legacy:count', () => countLegacyProjects())

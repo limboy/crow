@@ -95,6 +95,10 @@ export interface ViewProps {
 
 export default function ProjectPage(): React.JSX.Element {
   const { id = '' } = useParams()
+  return <ProjectPageContent key={id} id={id} />
+}
+
+function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
   const queryClient = useQueryClient()
   const { data: project, isLoading } = useProject(id)
   const updateProject = useUpdateProject(id)

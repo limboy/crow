@@ -10,6 +10,7 @@ import {
   saveDocument,
   saveDocumentAs
 } from './documents'
+import { pickWorkspaceFolder } from './workspace'
 
 /**
  * Application menu supporting macOS, Windows, and Linux:
@@ -70,6 +71,10 @@ export function buildAppMenu(): Menu {
           click: () => void openDocumentDialog(focused())
         },
         {
+          label: 'Add Folder to Workspace…',
+          click: () => void pickWorkspaceFolder(focused())
+        },
+        {
           label: 'Open Recent',
           submenu: [
             ...recent.map((doc) => ({
@@ -101,7 +106,29 @@ export function buildAppMenu(): Menu {
       ]
     },
     { role: 'editMenu' as const },
-    { role: 'viewMenu' as const },
+    {
+      label: 'View',
+      submenu: [
+        {
+          label: 'Toggle Sidebar',
+          accelerator: 'CmdOrCtrl+\\',
+          click: () => {
+            const win = focused()
+            if (win && !win.isDestroyed()) win.webContents.send('workspace:toggleSidebar')
+          }
+        },
+        { type: 'separator' as const },
+        { role: 'reload' as const },
+        { role: 'forceReload' as const },
+        { role: 'toggleDevTools' as const },
+        { type: 'separator' as const },
+        { role: 'resetZoom' as const },
+        { role: 'zoomIn' as const },
+        { role: 'zoomOut' as const },
+        { type: 'separator' as const },
+        { role: 'togglefullscreen' as const }
+      ]
+    },
     { role: 'windowMenu' as const },
     // macOS keeps it in the app menu; elsewhere it goes where apps usually put it.
     ...(isMac ? [] : [{ role: 'help' as const, submenu: [checkForUpdatesItem] }])

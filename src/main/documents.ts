@@ -13,7 +13,7 @@ import {
 import { basename, dirname, extname, join, resolve, sep } from 'path'
 import { randomUUID } from 'crypto'
 import { newProject } from '@shared/defaults'
-import type { Project, RecentDocument } from '@shared/types'
+import type { Project, RecentDocument, SwitchDocumentResult } from '@shared/types'
 import { BUNDLE_EXT, extractArchive } from './archive'
 import { isInTrash } from './locate'
 import {
@@ -59,11 +59,20 @@ interface Doc {
 }
 
 const docs = new Map<string, Doc>()
+const boundWindows = new WeakSet<BrowserWindow>()
+const switchQueues = new WeakMap<BrowserWindow, Promise<unknown>>()
 let welcomeWin: BrowserWindow | null = null
 
 const displayName = (path: string): string => basename(path, extname(path))
 
 const isCrowPath = (path: string): boolean => extname(path).toLowerCase() === `.${BUNDLE_EXT}`
+
+function normalizeDocumentPath(input: string): string {
+  const path = resolve(input)
+  // Pointing at the data.json inside a document opens the document.
+  if (basename(path) === DATA_FILE && isCrowPath(dirname(path))) return dirname(path)
+  return path
+}
 
 function withExt(path: string): string {
   return isCrowPath(path) ? path : `${path}.${BUNDLE_EXT}`
@@ -386,11 +395,14 @@ function documentMoved(id: string, path: string): void {
   applyIdentity(doc)
   watchDocument(doc)
   followRecent(from, path)
-  if (!doc.win.isDestroyed()) doc.win.webContents.send('document:renamed', displayName(path))
+  if (!doc.win.isDestroyed()) {
+    doc.win.webContents.send('document:renamed', displayName(path))
+    doc.win.webContents.send('document:pathChanged', path)
+  }
 }
 
 // ---------------------------------------------------------------------------
-// Opening, creating, closing
+// Opening, switching, creating, closing
 // ---------------------------------------------------------------------------
 
 /**
@@ -398,7 +410,7 @@ function documentMoved(id: string, path: string): void {
  * in place: the package takes the file's name, and the original file is kept
  * beside it as `<name>.crow.zip`. Resolves with the package's path.
  */
-async function convertOldFile(path: string): Promise<string> {
+async function convertOldFile(path: string, dialogParent: BrowserWindow | null): Promise<string> {
   const staging = `${path}.converting-${randomUUID()}`
   try {
     const project = await extractArchive(path, staging)
@@ -408,7 +420,7 @@ async function convertOldFile(path: string): Promise<string> {
     await fs.rename(path, kept)
     await fs.rename(staging, path)
     await showMessage(
-      welcomeWin,
+      dialogParent,
       'info',
       `“${basename(path)}” was converted to the current document format.`,
       `The original file was kept as “${basename(kept)}”.`
@@ -420,12 +432,65 @@ async function convertOldFile(path: string): Promise<string> {
   }
 }
 
+/** Validates, converts if legacy, reads, and ensures a unique project id for
+ *  a `.crow` document on disk. */
+async function prepareDocument(
+  input: string,
+  dialogParent: BrowserWindow | null
+): Promise<{ path: string; project: Project } | null> {
+  let path = input
+  try {
+    if (!isCrowPath(path)) throw new Error('Only .crow documents can be opened.')
+    if ((await fs.stat(path)).isFile()) path = await convertOldFile(path, dialogParent)
+    let project = await readProjectAt(path)
+    // Media urls carry the project id, so two open documents can't share one
+    // — a copied document would otherwise be read from its original's folder.
+    // The copy gets a fresh id, written back so its urls stay consistent.
+    if (!SAFE_ID.test(project.id ?? '') || isProjectOpen(project.id)) {
+      project = remapAssetUrls(project, project.id, randomUUID())
+      await writeProjectAt(path, project)
+    }
+    return { path, project }
+  } catch (err) {
+    await showMessage(dialogParent, 'error', `Couldn't open “${basename(path)}”.`, err)
+    return null
+  }
+}
+
+/** Attaches close/closed lifecycle handlers once per window, looking up
+ *  whichever document that window currently owns. */
+function bindWindowLifecycle(win: BrowserWindow): void {
+  if (boundWindows.has(win)) return
+  boundWindows.add(win)
+
+  win.on('close', (e) => {
+    const doc = docForWindow(win)
+    if (!doc || doc.allowClose) return
+    e.preventDefault()
+    if (doc.closing) return
+    doc.closing = true
+    void settle(doc).then(async (outcome) => {
+      doc.closing = false
+      if (outcome === 'cancelled') return
+      if (outcome === 'saved') await sweep(doc)
+      doc.allowClose = true
+      if (!win.isDestroyed()) win.close()
+    })
+  })
+
+  win.on('closed', () => {
+    const doc = docForWindow(win)
+    if (!doc) return
+    unwatchDocument(doc)
+    docs.delete(doc.id)
+    unregisterProjectDir(doc.id)
+  })
+}
+
 const opening = new Map<string, Promise<void>>()
 
 export function openDocument(input: string): Promise<void> {
-  let path = resolve(input)
-  // Pointing at the data.json inside a document opens the document.
-  if (basename(path) === DATA_FILE && isCrowPath(dirname(path))) path = dirname(path)
+  const path = normalizeDocumentPath(input)
 
   // Opening takes a few steps, and a second request for the same document in
   // the middle of them would otherwise take it for a copy of itself.
@@ -436,63 +501,108 @@ export function openDocument(input: string): Promise<void> {
   return run
 }
 
-async function openDocumentAt(input: string): Promise<void> {
-  let path = input
-
+async function openDocumentAt(path: string): Promise<void> {
   const existing = docForPath(path)
   if (existing) {
     focus(existing.win)
     return
   }
 
-  let project: Project
-  try {
-    if (!isCrowPath(path)) throw new Error('Only .crow documents can be opened.')
-    if ((await fs.stat(path)).isFile()) path = await convertOldFile(path)
-    project = await readProjectAt(path)
-    // Media urls carry the project id, so two open documents can't share one
-    // — a copied document would otherwise be read from its original's folder.
-    // The copy gets a fresh id, written back so its urls stay consistent.
-    if (!SAFE_ID.test(project.id ?? '') || isProjectOpen(project.id)) {
-      project = remapAssetUrls(project, project.id, randomUUID())
-      await writeProjectAt(path, project)
-    }
-  } catch (err) {
-    await showMessage(welcomeWin, 'error', `Couldn't open “${basename(path)}”.`, err)
-    return
-  }
+  const prepared = await prepareDocument(path, welcomeWin)
+  if (!prepared) return
 
+  const { project, path: resolvedPath } = prepared
   const id = project.id
-  registerProjectDir(id, path)
+  registerProjectDir(id, resolvedPath)
   const win = createWindow(`/project/${id}`)
-  const doc: Doc = { id, path, win, closing: false, allowClose: false }
+  const doc: Doc = { id, path: resolvedPath, win, closing: false, allowClose: false }
   docs.set(id, doc)
+  bindWindowLifecycle(win)
   applyIdentity(doc)
   watchDocument(doc)
-  addRecent(path)
-
-  win.on('close', (e) => {
-    if (doc.allowClose) return
-    e.preventDefault()
-    if (doc.closing) return
-    doc.closing = true
-    void settle(doc).then(async (outcome) => {
-      doc.closing = false
-      if (outcome === 'cancelled') return
-      if (outcome === 'saved') await sweep(doc)
-      doc.allowClose = true
-      win.close()
-    })
-  })
-
-  win.on('closed', () => {
-    unwatchDocument(doc)
-    docs.delete(id)
-    unregisterProjectDir(id)
-  })
+  addRecent(resolvedPath)
 
   // The welcome window only exists to get a document open.
   if (welcomeWin && !welcomeWin.isDestroyed()) welcomeWin.close()
+}
+
+/** Switches `win` in-place to `input`. Settles any currently open document in
+ *  `win` first, keeping it open if the switch is cancelled or the target fails
+ *  to open. If `input` is already open in another window, focuses that window. */
+export function switchDocument(
+  win: BrowserWindow | null | undefined,
+  input: string
+): Promise<SwitchDocumentResult> {
+  if (!win || win.isDestroyed()) return Promise.resolve({ status: 'error' })
+  const prev = switchQueues.get(win) ?? Promise.resolve()
+  const run = prev.then(() => switchDocumentNow(win, input))
+  switchQueues.set(
+    win,
+    run.catch(() => {})
+  )
+  return run
+}
+
+async function switchDocumentNow(
+  win: BrowserWindow,
+  input: string
+): Promise<SwitchDocumentResult> {
+  if (win.isDestroyed()) return { status: 'cancelled' }
+  const path = normalizeDocumentPath(input)
+
+  // Wait if this path is already mid-open from Finder or File → Open….
+  const underway = opening.get(path)
+  if (underway) await underway
+  if (win.isDestroyed()) return { status: 'cancelled' }
+
+  const existing = docForPath(path)
+  if (existing) {
+    if (existing.win === win) {
+      return { status: 'already-open', id: existing.id, path: existing.path }
+    }
+    focus(existing.win)
+    return { status: 'focused-other' }
+  }
+
+  const current = docForWindow(win)
+  if (current?.closing) return { status: 'cancelled' }
+  let currentOutcome: Settled | null = null
+  if (current) {
+    currentOutcome = await settle(current)
+    if (currentOutcome === 'cancelled' || win.isDestroyed()) return { status: 'cancelled' }
+  }
+
+  // Prepare while `current` is still registered so a duplicate `.crow` copy
+  // sharing `current.id` gets a fresh id and never collides in renderer cache.
+  const prepared = await prepareDocument(path, win)
+  if (!prepared) return { status: 'error' }
+  if (win.isDestroyed()) return { status: 'cancelled' }
+
+  if (current) {
+    unwatchDocument(current)
+    docs.delete(current.id)
+    unregisterProjectDir(current.id)
+    if (currentOutcome === 'saved') await sweep(current)
+  }
+
+  const { project, path: resolvedPath } = prepared
+  const id = project.id
+  registerProjectDir(id, resolvedPath)
+  const doc: Doc = { id, path: resolvedPath, win, closing: false, allowClose: false }
+  docs.set(id, doc)
+  bindWindowLifecycle(win)
+
+  // If this was the welcome window, promote it to a document window.
+  if (welcomeWin === win) welcomeWin = null
+
+  applyIdentity(doc)
+  watchDocument(doc)
+  addRecent(resolvedPath)
+  return { status: 'switched', id, path: resolvedPath }
+}
+
+export function getDocumentPath(id: string): string | null {
+  return docs.get(id)?.path ?? null
 }
 
 function applyIdentity(doc: Doc): void {
@@ -556,6 +666,18 @@ async function pickNewPath(
   return path
 }
 
+async function createEmptyDocumentAt(path: string): Promise<void> {
+  const staging = stagingPath(path)
+  try {
+    await fs.mkdir(staging, { recursive: true })
+    await writeProjectAt(staging, newProject(displayName(path)))
+    await moveIntoPlace(staging, path)
+  } catch (err) {
+    await fs.rm(staging, { recursive: true, force: true }).catch(() => {})
+    throw err
+  }
+}
+
 /** Creates an empty document where the user picks and opens it. Every window
  *  is backed by a real document from the start. */
 export async function newDocument(parent?: BrowserWindow | null): Promise<void> {
@@ -566,17 +688,34 @@ export async function newDocument(parent?: BrowserWindow | null): Promise<void> 
     'Create'
   )
   if (!path) return
-  const staging = stagingPath(path)
   try {
-    await fs.mkdir(staging, { recursive: true })
-    await writeProjectAt(staging, newProject(displayName(path)))
-    await moveIntoPlace(staging, path)
+    await createEmptyDocumentAt(path)
   } catch (err) {
-    await fs.rm(staging, { recursive: true, force: true }).catch(() => {})
     await showMessage(parent ?? null, 'error', `Couldn't create “${basename(path)}”.`, err)
     return
   }
   await openDocument(path)
+}
+
+/** Creates a new document defaulting to `folderPath` and switches `win` to it. */
+export async function newDocumentInFolder(
+  win: BrowserWindow,
+  folderPath: string
+): Promise<SwitchDocumentResult> {
+  const path = await pickNewPath(
+    win,
+    'New Document',
+    join(folderPath, `Untitled.${BUNDLE_EXT}`),
+    'Create'
+  )
+  if (!path) return { status: 'cancelled' }
+  try {
+    await createEmptyDocumentAt(path)
+  } catch (err) {
+    await showMessage(win, 'error', `Couldn't create “${basename(path)}”.`, err)
+    return { status: 'error' }
+  }
+  return switchDocument(win, path)
 }
 
 /** Every edit is already on disk; Save just pushes one still in the
@@ -632,6 +771,7 @@ export async function saveDocumentAs(win: BrowserWindow | null | undefined): Pro
   // The renderer holds the whole project and saves it whole, so it has to
   // learn the new name or its next save would put the old one back.
   doc.win.webContents.send('document:renamed', displayName(path))
+  doc.win.webContents.send('document:pathChanged', path)
   // Edits that couldn't be saved to the old place go into the new one.
   if (unsaved !== null) await flushRenderer(doc.win)
 }
@@ -663,6 +803,10 @@ export function registerDocumentIpc(): void {
   ipcMain.handle('documents:open', (e, path?: string) =>
     path ? openDocument(path) : openDocumentDialog(BrowserWindow.fromWebContents(e.sender))
   )
+  ipcMain.handle('documents:switch', (e, path: string) =>
+    switchDocument(BrowserWindow.fromWebContents(e.sender), path)
+  )
+  ipcMain.handle('documents:path', (_e, id: string) => getDocumentPath(id))
   ipcMain.handle('documents:recent', () => getRecentDocuments())
   ipcMain.handle('documents:reveal', (_e, path: string) => revealRecentDocument(path))
   watchRecentFolders()

@@ -3,11 +3,46 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Route, Routes } from 'react-router-dom'
 import { flushPendingSaves, reloadProjects } from '@/lib/saving'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
+import { useWorkspace, WorkspaceProvider } from '@/components/WorkspaceContext'
+import { WorkspaceSidebar } from '@/components/WorkspaceSidebar'
 import WelcomePage from './pages/WelcomePage'
 import ProjectPage from './pages/ProjectPage'
 
-/** Each window is either the welcome screen or one open `.crow` document —
- *  the main process picks which by the route it loads. */
+const hasFiles = (e: React.DragEvent): boolean => Array.from(e.dataTransfer.types).includes('Files')
+
+function AppShell(): React.JSX.Element {
+  const { addDroppedPaths } = useWorkspace()
+
+  // Fallback drop handler so dropping a folder or `.crow` file anywhere on the
+  // window (even with the sidebar collapsed) adds it to the workspace. Media
+  // cells, the sidebar, and the welcome page stop propagation for their own
+  // drops; unrelated files (e.g. a missed image drop) are silently ignored.
+  const onDrop = (e: React.DragEvent): void => {
+    if (!hasFiles(e)) return
+    e.preventDefault()
+    const paths = window.api.getDroppedFilePaths(Array.from(e.dataTransfer.files))
+    if (paths.length === 0) return
+    void addDroppedPaths(paths)
+  }
+
+  return (
+    <div onDrop={onDrop} className="flex h-full min-h-0 bg-background">
+      <WorkspaceSidebar />
+      <div className="h-full min-h-0 min-w-0 flex-1">
+        <ErrorBoundary message="Something went wrong in this window.">
+          <Routes>
+            <Route path="/" element={<WelcomePage />} />
+            <Route path="/project/:id" element={<ProjectPage />} />
+          </Routes>
+        </ErrorBoundary>
+      </div>
+    </div>
+  )
+}
+
+/** Each window pairs the collapsible workspace sidebar with either the welcome
+ *  screen or one open `.crow` document. Clicking a document in the sidebar
+ *  switches the window in-place. */
 export default function App(): React.JSX.Element {
   const queryClient = useQueryClient()
 
@@ -19,13 +54,8 @@ export default function App(): React.JSX.Element {
   useEffect(() => window.api.onFlushRequest(flushPendingSaves), [])
 
   return (
-    <div className="h-full min-h-0 bg-background">
-      <ErrorBoundary message="Something went wrong in this window.">
-        <Routes>
-          <Route path="/" element={<WelcomePage />} />
-          <Route path="/project/:id" element={<ProjectPage />} />
-        </Routes>
-      </ErrorBoundary>
-    </div>
+    <WorkspaceProvider>
+      <AppShell />
+    </WorkspaceProvider>
   )
 }

@@ -168,16 +168,48 @@ export function AudioPlayer({
   const [duration, setDuration] = useState(0)
   const [current, setCurrent] = useState(0)
 
+  const isLocalAudio = src.startsWith('app-audio:')
+  const [blobUrl, setBlobUrl] = useState<string | null>(null)
+
   // A new src is a different clip; drop the stale progress from the last one.
+  // For `app-audio:` clips, load via fetch() into a blob URL rather than handing
+  // the custom scheme directly to `<audio>`: Chromium's media pipeline cannot
+  // reliably stream/seek non-standard schemes and crashes the renderer in
+  // Electron 43.10.x when `<audio>` fetches `app-audio:` directly.
   useEffect(() => {
     setPlaying(false)
     setDuration(0)
     setCurrent(0)
+    setBlobUrl(null)
+
+    if (!isLocalAudio) {
+      return () => {
+        if (blobRef.current?.url) URL.revokeObjectURL(blobRef.current.url)
+        blobRef.current = null
+      }
+    }
+
+    let cancelled = false
+    const entry: { src: string; url?: string; pending?: Promise<void> } = { src }
+    blobRef.current = entry
+    entry.pending = fetch(src)
+      .then((res) => (res.ok ? res.blob() : Promise.reject(new Error(String(res.status)))))
+      .then((blob) => {
+        if (cancelled || blobRef.current !== entry) return
+        entry.url = URL.createObjectURL(blob)
+        if (audioRef.current) audioRef.current.src = entry.url
+        setBlobUrl(entry.url)
+      })
+      .catch(() => {
+        if (blobRef.current === entry) blobRef.current = null
+      })
+
     return () => {
+      cancelled = true
       if (blobRef.current?.url) URL.revokeObjectURL(blobRef.current.url)
       blobRef.current = null
     }
-  }, [src])
+  }, [src, isLocalAudio])
 
   /** Swaps the element over to a blob of the whole clip, keeping its place. */
   const loadWhole = (audio: HTMLAudioElement): Promise<void> => {
@@ -190,6 +222,9 @@ export function AudioPlayer({
       .then((blob) => {
         if (blobRef.current !== entry) return // src changed or unmounted meanwhile
         entry.url = URL.createObjectURL(blob)
+        if (isLocalAudio) {
+          setBlobUrl(entry.url)
+        }
         const at = audio.currentTime
         audio.src = entry.url
         if (at) audio.currentTime = at
@@ -269,7 +304,7 @@ export function AudioPlayer({
     >
       <audio
         ref={audioRef}
-        src={src}
+        src={isLocalAudio ? (blobUrl ?? undefined) : src}
         preload="metadata"
         className="hidden"
         onPlay={(e) => {

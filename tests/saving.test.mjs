@@ -287,3 +287,18 @@ test('the sweep removes old unreferenced media and abandoned writes only', async
   assert.deepEqual((await fs.readdir(images)).sort(), ['recent.png', 'used.png'])
   assert.deepEqual(await leftovers(doc.path), [])
 })
+
+test('releasing a document clears pending retry state and undo history on in-place switch', async () => {
+  const doc = await open('a')
+  await fs.rm(doc.path, { recursive: true })
+  doc.edit(add('b'))
+  assert.match(await saving.flushPendingSaves(), /can’t be found/)
+  assert.equal(history.historySnapshot(doc.id), '1:0')
+
+  saving.releaseDocument(doc.id)
+  history.clearHistory(doc.id)
+
+  assert.equal(saving.saveError(doc.id), null)
+  assert.equal(history.historySnapshot(doc.id), '0:0')
+  assert.equal(await saving.flushPendingSaves(), null)
+})

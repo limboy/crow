@@ -1,11 +1,44 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { Api, ConfirmDialogOptions, ContextMenuItem, Project } from '@shared/types'
+
+// Resolve OS drop paths in the preload's own world during capture phase, before
+// File objects cross the contextBridge (where webUtils.getPathForFile can fail
+// to recognize proxied Files from renderer drop events).
+let lastDroppedPaths: string[] = []
+let clearDroppedTimer: ReturnType<typeof setTimeout> | undefined
+
+window.addEventListener(
+  'drop',
+  (e) => {
+    clearTimeout(clearDroppedTimer)
+    const files = e.dataTransfer?.files
+    if (!files || files.length === 0) {
+      lastDroppedPaths = []
+      return
+    }
+    lastDroppedPaths = Array.from(files)
+      .map((file) => {
+        try {
+          return webUtils.getPathForFile(file)
+        } catch {
+          return ''
+        }
+      })
+      .filter(Boolean)
+    clearDroppedTimer = setTimeout(() => {
+      lastDroppedPaths = []
+    }, 0)
+  },
+  true
+)
 
 const api: Api = {
   showContextMenu: (items: ContextMenuItem[]) => ipcRenderer.invoke('menu:popup', items),
   showConfirmDialog: (options: ConfirmDialogOptions) => ipcRenderer.invoke('dialog:confirm', options),
   newDocument: () => ipcRenderer.invoke('documents:new'),
   openDocument: (path?: string) => ipcRenderer.invoke('documents:open', path),
+  switchDocument: (path: string) => ipcRenderer.invoke('documents:switch', path),
+  getDocumentPath: (id: string) => ipcRenderer.invoke('documents:path', id),
   getRecentDocuments: () => ipcRenderer.invoke('documents:recent'),
   onRecentDocumentsChanged: (callback: () => void) => {
     const listener = (): void => callback()
@@ -15,6 +48,41 @@ const api: Api = {
     }
   },
   revealDocument: (path: string) => ipcRenderer.invoke('documents:reveal', path),
+  getWorkspace: () => ipcRenderer.invoke('workspace:get'),
+  addWorkspacePaths: (paths: string[]) => ipcRenderer.invoke('workspace:addPaths', paths),
+  pickWorkspaceFolder: () => ipcRenderer.invoke('workspace:pickFolder'),
+  pickWorkspaceDocument: () => ipcRenderer.invoke('workspace:pickDocument'),
+  removeWorkspaceItem: (path: string) => ipcRenderer.invoke('workspace:remove', path),
+  revealWorkspaceItem: (path: string) => ipcRenderer.invoke('workspace:reveal', path),
+  newDocumentInFolder: (folderPath: string) =>
+    ipcRenderer.invoke('workspace:newDocumentInFolder', folderPath),
+  onWorkspaceChanged: (callback: () => void) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('workspace:changed', listener)
+    return () => {
+      ipcRenderer.removeListener('workspace:changed', listener)
+    }
+  },
+  onToggleSidebar: (callback: () => void) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('workspace:toggleSidebar', listener)
+    return () => {
+      ipcRenderer.removeListener('workspace:toggleSidebar', listener)
+    }
+  },
+  getDroppedFilePaths: (files?: File[]) => {
+    if (lastDroppedPaths.length > 0) return [...lastDroppedPaths]
+    if (!files || files.length === 0) return []
+    return files
+      .map((file) => {
+        try {
+          return webUtils.getPathForFile(file)
+        } catch {
+          return ''
+        }
+      })
+      .filter(Boolean)
+  },
   getProject: (id: string) => ipcRenderer.invoke('projects:get', id),
   saveProject: (project: Project) => ipcRenderer.invoke('projects:save', project),
   onFlushRequest: (callback: () => Promise<string | null>) => {
@@ -34,6 +102,13 @@ const api: Api = {
     ipcRenderer.on('document:renamed', listener)
     return () => {
       ipcRenderer.removeListener('document:renamed', listener)
+    }
+  },
+  onDocumentPathChanged: (callback: (path: string) => void) => {
+    const listener = (_e: unknown, path: string): void => callback(path)
+    ipcRenderer.on('document:pathChanged', listener)
+    return () => {
+      ipcRenderer.removeListener('document:pathChanged', listener)
     }
   },
   getLegacyProjectCount: () => ipcRenderer.invoke('legacy:count'),

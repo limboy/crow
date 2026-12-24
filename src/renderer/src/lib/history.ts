@@ -161,6 +161,12 @@ export function recordOutsideChange(id: string, before: Project, after: Project)
   dropSeenByAll(stack)
 }
 
+/** Drops a document's undo/redo history after the window switches away from it. */
+export function clearHistory(id: string): void {
+  if (!stacks.delete(id)) return
+  notify()
+}
+
 export function subscribeToHistory(listener: () => void): () => void {
   listeners.add(listener)
   return () => {

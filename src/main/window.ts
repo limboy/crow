@@ -15,12 +15,11 @@ export function createWindow(route = '/'): BrowserWindow {
     bounds = { x: x + 24, y: y + 24 }
   }
 
-  const welcome = route === '/'
   const win = new BrowserWindow({
-    width: welcome ? 720 : 1320,
-    height: welcome ? 480 : 860,
-    minWidth: welcome ? 560 : 960,
-    minHeight: welcome ? 400 : 600,
+    width: 1320,
+    height: 860,
+    minWidth: 960,
+    minHeight: 600,
     ...bounds,
     show: false,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : undefined,
@@ -33,6 +32,9 @@ export function createWindow(route = '/'): BrowserWindow {
   })
 
   win.on('ready-to-show', () => win.show())
+  win.webContents.on('render-process-gone', (_e, details) => {
+    console.error('[window] render-process-gone', details)
+  })
   // The window title is the document's name, set by documents.ts — not
   // whatever the page's <title> says.
   win.on('page-title-updated', (e) => e.preventDefault())

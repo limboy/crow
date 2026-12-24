@@ -43,12 +43,21 @@ async function captureFrame(url: string): Promise<Blob | null> {
   video.playsInline = true
   // A canvas drawn from a foreign origin can't be exported, and an
   // `app-video:` url is one as far as the renderer's document is concerned.
-  // The app's own handler answers with the CORS header this asks for; a remote
-  // server may not, in which case the load simply fails and there's no cover.
+  // For local `app-video:` clips, load via fetch() into a blob URL instead of
+  // handing the custom scheme directly to `<video>` (Electron 43.10.x crashes
+  // the renderer when media elements stream non-standard schemes directly).
   video.crossOrigin = 'anonymous'
-  video.src = url
+  let blobUrl: string | null = null
 
   try {
+    if (url.startsWith('app-video:')) {
+      const res = await fetch(url)
+      if (!res.ok) return null
+      blobUrl = URL.createObjectURL(await res.blob())
+      video.src = blobUrl
+    } else {
+      video.src = url
+    }
     await Promise.race([
       Promise.race([once(video, 'loadedmetadata'), once(video, 'error').then(() => null)]),
       new Promise((resolve) => setTimeout(resolve, CAPTURE_TIMEOUT_MS))
@@ -82,6 +91,7 @@ async function captureFrame(url: string): Promise<Blob | null> {
     // element keeps downloading a file nobody is watching.
     video.removeAttribute('src')
     video.load()
+    if (blobUrl) URL.revokeObjectURL(blobUrl)
   }
 }
 
