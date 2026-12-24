@@ -340,7 +340,7 @@ function WorkspaceTreeNode({
       }
       if (isTopLevel) {
         if (items.length > 0) items.push({ id: 'sep', label: '', type: 'separator' })
-        items.push({ id: 'remove', label: 'Remove from Workspace' })
+        items.push({ id: 'remove', label: 'Remove from Sidebar' })
       }
       if (items.length === 0) return
       const action = await window.api.showContextMenu(items)
@@ -438,13 +438,15 @@ function WorkspaceTreeNode({
     e.preventDefault()
     const items: ContextMenuItem[] = []
     if (!node.missing) {
-      items.push({ id: 'open', label: 'Open' })
-      items.push({ id: 'openNewWindow', label: 'Open in New Window' })
+      if (!isActive) {
+        items.push({ id: 'open', label: 'Open' })
+        items.push({ id: 'openNewWindow', label: 'Open in New Window' })
+      }
       items.push({ id: 'reveal', label: revealLabel })
     }
     if (isTopLevel) {
       if (items.length > 0) items.push({ id: 'sep', label: '', type: 'separator' })
-      items.push({ id: 'remove', label: 'Remove from Workspace' })
+      items.push({ id: 'remove', label: 'Remove from Sidebar' })
     }
     if (items.length === 0) return
     const action = await window.api.showContextMenu(items)
