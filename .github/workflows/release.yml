@@ -13,8 +13,8 @@ permissions:
 
 jobs:
   mac-arm64:
-    # macos-14+ GitHub-hosted runners are Apple Silicon, matching the --arm64 target below.
-    runs-on: macos-14
+    # The standard macos-* GitHub-hosted runners are Apple Silicon, matching the --arm64 target below.
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
 

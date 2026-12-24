@@ -12,7 +12,7 @@ jobs:
   check:
     # The same platform releases are built on: following a document that's moved
     # while open works differently there, and has a test of its own.
-    runs-on: macos-14
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
 
@@ -28,3 +28,5 @@ jobs:
       - run: npm test
 
       - run: npm run build
+
+      - run: npm run build:quicklook

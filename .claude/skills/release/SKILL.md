@@ -75,7 +75,7 @@ approved a release before — get it per release.
    ```
    It pre-creates a draft GitHub release with `gh release create --draft --generate-notes`
    (release notes auto-built from the commits/PRs since the previous release — no
-   changelog to maintain by hand), runs the tests, builds on `macos-14`, runs
+   changelog to maintain by hand), runs the tests, builds on `macos-26`, runs
    `electron-builder --mac --arm64 --publish always`, and uploads the `dmg`, the
    `zip`, and `latest-mac.yml` to that release. The last step publishes it — live the
    moment the run goes green, no manual step after.
