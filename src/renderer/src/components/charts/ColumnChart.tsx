@@ -1,5 +1,5 @@
 import type { ChartBucket } from '@/lib/charts'
-import { CHART_SERIES_COLOR, chartTicks, formatCompactValue } from '@/lib/charts'
+import { CHART_SERIES_COLOR, chartTicks } from '@/lib/charts'
 import { useElementWidth } from '@/lib/useElementWidth'
 import { ChartMarkTooltip } from './ChartMarkTooltip'
 
@@ -23,11 +23,14 @@ const AXIS_WIDTH = 40
 export function ColumnChart({
   buckets,
   onBucketClick,
-  formatValue
+  formatValue,
+  formatCompact
 }: {
   buckets: ChartBucket[]
   onBucketClick: (bucket: ChartBucket) => void
-  formatValue: (value: number) => string
+  formatValue: (value: number | undefined) => string
+  /** Shortened, for the places a full figure doesn't fit. */
+  formatCompact: (value: number | undefined) => string
 }): React.JSX.Element {
   const [plotRef, plotWidth] = useElementWidth<HTMLDivElement>()
   const ticks = chartTicks(buckets.map((bucket) => bucket.value))
@@ -59,7 +62,7 @@ export function ColumnChart({
               className="absolute right-1.5 -translate-y-1/2 tabular-nums"
               style={{ bottom: `${((tick - min) / span) * 100}%` }}
             >
-              {formatCompactValue(tick)}
+              {formatCompact(tick)}
             </span>
           ))}
         </div>
@@ -79,6 +82,10 @@ export function ColumnChart({
           ))}
           <div className="absolute inset-0 flex items-stretch" style={{ gap: COLUMN_GAP }}>
             {buckets.map((bucket, index) => {
+              // A gap keeps its place on the axis and draws nothing in it.
+              if (bucket.value === undefined) {
+                return <div key={bucket.key} aria-hidden className="min-w-0 flex-1" />
+              }
               const negative = bucket.value < 0
               const length = (Math.abs(bucket.value) / span) * 100
               return (

@@ -27,16 +27,17 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import {
-  CHART_AGGREGATES,
   CHART_DATE_GRAINS,
   CHART_SIZES,
   CHART_SORTS,
   CHART_TYPES,
   DEFAULT_CHART_LIMIT,
+  aggregatesFor,
   canAggregate,
   canGroupBy,
   chartTitle,
-  isDateGroupField
+  isDateGroupField,
+  withValidAggregate
 } from '@/lib/charts'
 import { FilterPopover } from '@/components/toolbar/FilterPopover'
 import { fieldTypeInfo } from '@/lib/fields'
@@ -63,15 +64,16 @@ export function ChartDialog({
   fields: Field[]
   onSubmit: (chart: ChartSpec) => void
 }): React.JSX.Element {
-  const [draft, setDraft] = useState<ChartSpec>(() => chart ?? blankChart())
+  const [draft, setDraft] = useState<ChartSpec>(() => draftOf(chart))
 
   useEffect(() => {
-    if (open) setDraft(chart ?? blankChart())
+    if (open) setDraft(draftOf(chart))
   }, [open, chart])
 
   const patch = (values: Partial<ChartSpec>): void => setDraft((prev) => ({ ...prev, ...values }))
 
   const groupFields = fields.filter(canGroupBy)
+  const aggregates = aggregatesFor(draft.type)
   const valueFields = fields.filter(canAggregate)
   const dateFields = fields.filter(isDateGroupField)
   const groupField = fields.find((f) => f.id === draft.groupByFieldId)
@@ -130,7 +132,9 @@ export function ChartDialog({
                 ])
               )}
               value={draft.type}
-              onValueChange={(v) => patch({ type: v as ChartType })}
+              onValueChange={(v) =>
+                setDraft((prev) => withValidAggregate({ ...prev, type: v as ChartType }))
+              }
             >
               <SelectTrigger className="w-full">
                 <SelectValue />
@@ -152,7 +156,7 @@ export function ChartDialog({
           <div className="flex flex-col gap-1.5">
             <Label>Measure</Label>
             <Select
-              items={Object.fromEntries(CHART_AGGREGATES.map((info) => [info.key, info.label]))}
+              items={Object.fromEntries(aggregates.map((info) => [info.key, info.label]))}
               value={draft.aggregate}
               onValueChange={(v) => patch({ aggregate: v as ChartAggregate })}
             >
@@ -160,7 +164,7 @@ export function ChartDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {CHART_AGGREGATES.map((info) => (
+                {aggregates.map((info) => (
                   <SelectItem key={info.key} value={info.key}>
                     {info.label}
                   </SelectItem>
@@ -383,6 +387,12 @@ function FieldSelect({
       </Select>
     </div>
   )
+}
+
+/** What the form opens on. A saved chart whose measure its type can't show
+ *  opens on one it can, so saving is all it takes to put it right. */
+function draftOf(chart: ChartSpec | undefined): ChartSpec {
+  return chart ? withValidAggregate(chart) : blankChart()
 }
 
 function blankChart(): ChartSpec {

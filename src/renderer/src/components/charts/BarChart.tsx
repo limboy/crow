@@ -22,12 +22,12 @@ export function BarChart({
 }: {
   buckets: ChartBucket[]
   onBucketClick: (bucket: ChartBucket) => void
-  formatValue: (value: number) => string
+  formatValue: (value: number | undefined) => string
   /** Overridden only where a bucket's identity is the point; a plain bar chart
    *  draws every bar in one hue, because length already carries the size. */
   color?: string | ((bucket: ChartBucket) => string)
 }): React.JSX.Element {
-  const values = buckets.map((bucket) => bucket.value)
+  const values = buckets.map((bucket) => bucket.value ?? 0)
   const max = Math.max(0, ...values)
   const min = Math.min(0, ...values)
   const span = max - min || 1
@@ -36,8 +36,9 @@ export function BarChart({
   return (
     <div className="flex flex-col gap-1">
       {buckets.map((bucket) => {
-        const negative = bucket.value < 0
-        const length = (Math.abs(bucket.value) / span) * 100
+        const value = bucket.value ?? 0
+        const negative = value < 0
+        const length = (Math.abs(value) / span) * 100
         const barColor = typeof color === 'function' ? color(bucket) : color
         return (
           <div
@@ -76,7 +77,7 @@ export function BarChart({
                     borderRadius: negative ? '4px 0 0 4px' : '0 4px 4px 0',
                     left: negative ? `${zero - length}%` : `${zero}%`,
                     width: `${length}%`,
-                    minWidth: bucket.value === 0 ? 0 : 2
+                    minWidth: value === 0 ? 0 : 2
                   }}
                 >
                   <span className="sr-only">

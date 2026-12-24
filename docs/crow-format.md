@@ -371,10 +371,10 @@ anything merely unset renders a "pick a field" prompt on the card.
 | `id` | yes | Opaque string, unique within the view. |
 | `name` | no | The card's title. Empty (or absent) titles it from what it measures, e.g. `Records by Status`. |
 | `type` | yes | `metric` (one headline figure), `bar` (horizontal), `column` (vertical), `line` (a trend over a date field), or `donut` (part-to-whole). |
-| `aggregate` | yes | `count`, `sum`, `average`, `median`, `min` or `max`. |
+| `aggregate` | yes | `count`, `sum`, `average`, `median`, `min` or `max`. A `donut` takes only `count` or `sum`: its slices have to add up to something. |
 | `valueFieldId` | for non-`count` | A `number`, `rating` or `rollup` field id. Ignored by `count`. |
 | `groupByFieldId` | for non-`metric` | The field whose values become the chart's categories. Any field type but `image`/`audio`/`video`/`attachment`. A `multiSelect` or `relation` field buckets a record once per value it holds, so the buckets can count more records between them than the view shows. |
-| `dateGrain` | no | Only when `groupByFieldId` is a `date`, `createdTime` or `lastModifiedTime` field: `day`, `week` (starting Monday), `month` (the default) or `year`. Periods with no records are still plotted — the gap is real. |
+| `dateGrain` | no | Only when `groupByFieldId` is a `date`, `createdTime` or `lastModifiedTime` field: `day`, `week` (starting Monday), `month` (the default) or `year`. Periods with no records are still plotted — the gap is real: zero for a `count` or `sum`, and a break in the line for the other aggregates, which have nothing to measure there. |
 | `sort` | no | `category` (the field's own order), `valueDesc` or `valueAsc`. Unset sorts a date grouping chronologically and everything else by value, largest first. |
 | `limit` | no | Most buckets to plot; unset is 8, and a donut is capped at 6 whatever this says. A categorical grouping folds its smallest categories into one trailing `Other`; a date grouping keeps the most recent periods instead. Either way the card says what it left out. |
 | `size` | no | `half` (default) or `full` width in the dashboard grid. |

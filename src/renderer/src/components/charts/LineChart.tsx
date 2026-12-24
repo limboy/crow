@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { ChartBucket } from '@/lib/charts'
-import { CHART_SERIES_COLOR, chartTicks, formatCompactValue } from '@/lib/charts'
+import { CHART_SERIES_COLOR, chartTicks } from '@/lib/charts'
 import { useElementWidth } from '@/lib/useElementWidth'
 import { ChartMarkTooltip } from './ChartMarkTooltip'
 
@@ -8,6 +8,8 @@ const PLOT_HEIGHT = 170
 const AXIS_WIDTH = 40
 /** Room at the right for the end-point's value label. */
 const END_LABEL_WIDTH = 46
+/** Characters that fit there; a longer value is shortened. */
+const MAX_END_LABEL = 6
 /** Past this many points a dot per value reads as noise, so only the end keeps one. */
 const MAX_DOTS = 14
 /** Most category labels the axis prints; the rest are thinned out evenly. */
@@ -18,6 +20,9 @@ const MAX_AXIS_LABELS = 6
  * than a scaled viewBox — stretching a viewBox would stretch the stroke and the
  * axis text with it — so the plot waits for its measured width.
  *
+ * A period with nothing to measure breaks the line rather than being drawn
+ * through, so a gap is never read as a trend.
+ *
  * Only the last point is direct-labelled: a number on every point goes unread.
  * The rest are reachable by hovering (or tabbing to) the column-wide hit areas
  * over the plot, and on the card's table twin.
@@ -25,11 +30,14 @@ const MAX_AXIS_LABELS = 6
 export function LineChart({
   buckets,
   onBucketClick,
-  formatValue
+  formatValue,
+  formatCompact
 }: {
   buckets: ChartBucket[]
   onBucketClick: (bucket: ChartBucket) => void
-  formatValue: (value: number) => string
+  formatValue: (value: number | undefined) => string
+  /** Shortened, for the places a full figure doesn't fit. */
+  formatCompact: (value: number | undefined) => string
 }): React.JSX.Element {
   const [plotRef, plotWidth] = useElementWidth<HTMLDivElement>()
   const [hovered, setHovered] = useState<number | null>(null)
@@ -42,8 +50,21 @@ export function LineChart({
   const x = (index: number): number =>
     buckets.length <= 1 ? width / 2 : (index / (buckets.length - 1)) * width
   const y = (value: number): number => PLOT_HEIGHT - ((value - min) / span) * PLOT_HEIGHT
-  const points = buckets.map((bucket, index) => ({ x: x(index), y: y(bucket.value), bucket }))
-  const line = points.map((point) => `${point.x},${point.y}`).join(' ')
+  const points = buckets.map((bucket, index) => ({
+    x: x(index),
+    y: bucket.value === undefined ? undefined : y(bucket.value),
+    bucket
+  }))
+  // The unbroken stretches of the line, each drawn on its own.
+  const runs: { x: number; y: number }[][] = [[]]
+  for (const point of points) {
+    if (point.y === undefined) runs.push([])
+    else runs[runs.length - 1].push({ x: point.x, y: point.y })
+  }
+  const lines = runs.filter((run) => run.length > 1)
+  const lastIndex = points.map((point) => point.y !== undefined).lastIndexOf(true)
+  const last = points[lastIndex]
+  const lastText = formatValue(last?.bucket.value)
   // The area is a wash between the line and the baseline it is measured from,
   // which is the zero line rather than the bottom of the plot.
   const baseline = Math.min(PLOT_HEIGHT, Math.max(0, y(0)))
@@ -66,7 +87,7 @@ export function LineChart({
               className="absolute right-1.5 -translate-y-1/2 tabular-nums"
               style={{ bottom: `${((tick - min) / span) * 100}%` }}
             >
-              {formatCompactValue(tick)}
+              {formatCompact(tick)}
             </span>
           ))}
         </div>
@@ -92,24 +113,33 @@ export function LineChart({
               width={width}
               height={PLOT_HEIGHT}
             >
-              {points.length > 1 && (
-                <polygon
-                  points={`${points[0].x},${baseline} ${line} ${points[points.length - 1].x},${baseline}`}
-                  fill={CHART_SERIES_COLOR}
-                  opacity={0.1}
-                />
-              )}
-              <polyline
-                points={line}
-                fill="none"
-                stroke={CHART_SERIES_COLOR}
-                strokeWidth={2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
+              {lines.map((run) => {
+                const line = run.map((point) => `${point.x},${point.y}`).join(' ')
+                return (
+                  <g key={run[0].x}>
+                    <polygon
+                      points={`${run[0].x},${baseline} ${line} ${run[run.length - 1].x},${baseline}`}
+                      fill={CHART_SERIES_COLOR}
+                      opacity={0.1}
+                    />
+                    <polyline
+                      points={line}
+                      fill="none"
+                      stroke={CHART_SERIES_COLOR}
+                      strokeWidth={2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </g>
+                )
+              })}
               {points.map((point, index) => {
-                const isEnd = index === points.length - 1
-                if (!isEnd && points.length > MAX_DOTS && hovered !== index) return null
+                if (point.y === undefined) return null
+                // A point with a gap on both sides has no line to show it.
+                const alone =
+                  points[index - 1]?.y === undefined && points[index + 1]?.y === undefined
+                const kept = index === lastIndex || alone || hovered === index
+                if (!kept && points.length > MAX_DOTS) return null
                 return (
                   <circle
                     key={point.bucket.key}
@@ -169,12 +199,12 @@ export function LineChart({
               </ChartMarkTooltip>
             ))}
 
-          {plotWidth > 0 && points.length > 0 && (
+          {plotWidth > 0 && last && (
             <span
               className="pointer-events-none absolute -translate-y-1/2 pl-2 text-xs tabular-nums"
-              style={{ left: points[points.length - 1].x, top: points[points.length - 1].y }}
+              style={{ left: last.x, top: last.y }}
             >
-              {formatValue(buckets[buckets.length - 1].value)}
+              {lastText.length > MAX_END_LABEL ? formatCompact(last.bucket.value) : lastText}
             </span>
           )}
         </div>

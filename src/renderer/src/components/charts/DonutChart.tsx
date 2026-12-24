@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { ChartBucket } from '@/lib/charts'
-import { chartColor, formatCompactValue } from '@/lib/charts'
+import { chartColor } from '@/lib/charts'
 import { cn } from '@/lib/utils'
 
 const SIZE = 148
@@ -23,22 +23,25 @@ export function DonutChart({
   buckets,
   onBucketClick,
   formatValue,
+  formatCompact,
   centerLabel
 }: {
   buckets: ChartBucket[]
   onBucketClick: (bucket: ChartBucket) => void
-  formatValue: (value: number) => string
+  formatValue: (value: number | undefined) => string
+  /** Shortened, for the places a full figure doesn't fit. */
+  formatCompact: (value: number | undefined) => string
   centerLabel: string
 }): React.JSX.Element {
   const [hovered, setHovered] = useState<string | null>(null)
-  const sum = buckets.reduce((running, bucket) => running + bucket.value, 0)
+  const sum = buckets.reduce((running, bucket) => running + (bucket.value ?? 0), 0)
 
   let angle = -Math.PI / 2
   const slices = buckets.map((bucket) => {
-    const sweep = sum > 0 ? (bucket.value / sum) * Math.PI * 2 : 0
+    const share = sum > 0 ? (bucket.value ?? 0) / sum : 0
     const start = angle
-    angle += sweep
-    return { bucket, start, end: start + sweep, share: sum > 0 ? bucket.value / sum : 0 }
+    angle += share * Math.PI * 2
+    return { bucket, start, end: angle, share }
   })
 
   return (
@@ -69,7 +72,7 @@ export function DonutChart({
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
           {/* The ring's own sum rather than the view's total: a record tagged
               twice lands in two slices, and a folded tail can be trimmed. */}
-          <span className="text-xl font-semibold">{formatCompactValue(sum)}</span>
+          <span className="text-xl font-semibold">{formatCompact(sum)}</span>
           <span className="max-w-[5.5rem] truncate text-[11px] text-muted-foreground">
             {centerLabel}
           </span>

@@ -7,9 +7,11 @@ import {
   chartData,
   chartIssue,
   chartMeasureLabel,
+  chartNumberFormat,
   chartTitle,
   formatChartValue,
   formatCompactValue,
+  formatHeadlineValue,
   type ChartBucket
 } from '@/lib/charts'
 import { useToday } from '@/lib/today'
@@ -66,7 +68,9 @@ export function ChartFigure({
   const issue = chartIssue(spec, fields)
   const measure = chartMeasureLabel(spec, fields)
   const title = chartTitle(spec, fields)
-  const formatValue = (value: number): string => formatChartValue(value, spec.aggregate)
+  const format = chartNumberFormat(spec, fields)
+  const formatValue = (value: number | undefined): string => formatChartValue(value, format)
+  const formatCompact = (value: number | undefined): string => formatCompactValue(value, format)
 
   if (issue) return <ChartNote>{issue}</ChartNote>
   if (data.note) return <ChartNote>{data.note}</ChartNote>
@@ -145,7 +149,7 @@ export function ChartFigure({
           onClick={() => setSelection({})}
         >
           <MetricTile
-            value={formatCompactValue(data.total)}
+            value={formatHeadlineValue(data.total, format)}
             label={title === measure ? undefined : measure}
             recordCount={data.recordCount}
           />
@@ -163,6 +167,16 @@ export function ChartFigure({
       </div>
     ) : (
       <ChartNote>No records to chart yet.</ChartNote>
+    )
+  }
+
+  // A window can fall wholly inside a gap, where there are no marks to draw.
+  if (!showTable && data.buckets.every((bucket) => bucket.value === undefined)) {
+    return (
+      <div className="flex h-full flex-col gap-2">
+        <ChartNote>No values in these {spec.dateGrain ?? 'month'}s.</ChartNote>
+        {footnote}
+      </div>
     )
   }
 
@@ -185,14 +199,21 @@ export function ChartFigure({
           onBucketClick={onBucketClick}
           buckets={data.buckets}
           formatValue={formatValue}
+          formatCompact={formatCompact}
         />
       ) : spec.type === 'line' ? (
-        <LineChart onBucketClick={onBucketClick} buckets={data.buckets} formatValue={formatValue} />
+        <LineChart
+          onBucketClick={onBucketClick}
+          buckets={data.buckets}
+          formatValue={formatValue}
+          formatCompact={formatCompact}
+        />
       ) : (
         <DonutChart
           onBucketClick={onBucketClick}
           buckets={data.buckets}
           formatValue={formatValue}
+          formatCompact={formatCompact}
           centerLabel={measure}
         />
       )}
@@ -288,7 +309,7 @@ function ChartTable({
   buckets: ChartBucket[]
   categoryLabel: string
   measure: string
-  formatValue: (value: number) => string
+  formatValue: (value: number | undefined) => string
   /** Donut slices are told apart by hue, so the table carries the swatch too. */
   colored: boolean
   /** Off when the measure is the record count, which would print twice. */

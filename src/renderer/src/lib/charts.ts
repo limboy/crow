@@ -1,4 +1,13 @@
-import { addDays, addMonths, addWeeks, addYears, format as formatDate, startOfWeek } from 'date-fns'
+import {
+  addDays,
+  addMonths,
+  addWeeks,
+  addYears,
+  differenceInCalendarDays,
+  differenceInCalendarMonths,
+  format as formatDate,
+  startOfWeek
+} from 'date-fns'
 import { ChartBar, ChartColumn, ChartLine, ChartPie, Hash, type LucideIcon } from 'lucide-react'
 import { rollupResultKind } from '@shared/filterRecords'
 import type {
@@ -9,6 +18,7 @@ import type {
   ChartSpec,
   ChartType,
   Field,
+  NumberFormat,
   RecordRow,
   Table
 } from '@shared/types'
@@ -16,6 +26,7 @@ import {
   cellValue,
   choicesByIds,
   fieldDateParts,
+  formatNumberValue,
   isTimestampField,
   linkedRecordIds,
   recordLabel,
@@ -96,6 +107,25 @@ export const CHART_SIZES: { value: ChartSize; label: string }[] = [
   { value: 'full', label: 'Full width' }
 ]
 
+/** Measures that add up across slices. A donut's ring stands for a whole, and
+ *  averages, medians and extremes don't make one between them. */
+const ADDITIVE_AGGREGATES: ChartAggregate[] = ['count', 'sum']
+
+/** The measures a chart type can show truthfully. */
+export function aggregatesFor(type: ChartType): ChartAggregateInfo[] {
+  return type === 'donut'
+    ? CHART_AGGREGATES.filter((info) => ADDITIVE_AGGREGATES.includes(info.key))
+    : CHART_AGGREGATES
+}
+
+/** The chart with a measure its type can show: an averaging donut becomes a
+ *  summing one, which keeps the field it reads. */
+export function withValidAggregate(spec: ChartSpec): ChartSpec {
+  return aggregatesFor(spec.type).some((info) => info.key === spec.aggregate)
+    ? spec
+    : { ...spec, aggregate: 'sum' }
+}
+
 /** Buckets a chart plots before it starts folding or trimming. */
 export const DEFAULT_CHART_LIMIT = 8
 
@@ -155,6 +185,9 @@ export function isDateGroupField(field: Field | undefined): boolean {
 export function chartIssue(spec: ChartSpec, fields: Field[]): string | undefined {
   const groupField = fields.find((f) => f.id === spec.groupByFieldId)
   if (spec.type !== 'metric' && !groupField) return 'Pick a field to group by'
+  if (withValidAggregate(spec) !== spec) {
+    return 'A donut can only show a count or a sum \u2014 edit the chart, or try a bar chart.'
+  }
   if (spec.aggregate === 'count') return undefined
   const valueField = fields.find((f) => f.id === spec.valueFieldId)
   if (!valueField || !canAggregate(valueField)) {
@@ -185,7 +218,10 @@ export interface ChartBucket {
    * say — fall back to rank among the values actually present.
    */
   colorIndex: number
-  value: number
+  /** Undefined where a timeline has nothing to measure — a month with no
+   *  prices has no average price, which isn't the same as one of zero. Only
+   *  timelines carry such buckets; other charts leave the category out. */
+  value: number | undefined
   /** Records behind the bucket, which the table twin reports alongside. */
   count: number
   /** Unique source rows, including all categories folded into Other. */
@@ -194,8 +230,8 @@ export interface ChartBucket {
 
 export interface ChartData {
   buckets: ChartBucket[]
-  /** A `metric`'s single figure, and what a donut's slices add up to. */
-  total: number
+  /** A `metric`'s single figure. Undefined when there was nothing to measure. */
+  total: number | undefined
   /** Records the chart aggregated over. */
   recordCount: number
   recordIds: string[]
@@ -219,7 +255,7 @@ export interface ChartData {
 
 const EMPTY_DATA: ChartData = {
   buckets: [],
-  total: 0,
+  total: undefined,
   recordCount: 0,
   recordIds: [],
   folded: 0,
@@ -265,16 +301,41 @@ function grainLabel(grain: ChartDateGrain, key: string): string {
   }
 }
 
-function grainNext(grain: ChartDateGrain, key: string): string {
+/** The first day of the period a key names. */
+function grainDate(grain: ChartDateGrain, key: string): Date {
+  const day = grain === 'year' ? `${key}-01-01` : grain === 'month' ? `${key}-01` : key
+  return new Date(`${day}T00:00:00`)
+}
+
+/** The key of the period `steps` after the one `key` names. */
+function grainAdd(grain: ChartDateGrain, key: string, steps: number): string {
+  const start = grainDate(grain, key)
   switch (grain) {
     case 'day':
-      return formatDate(addDays(new Date(`${key}T00:00:00`), 1), 'yyyy-MM-dd')
+      return formatDate(addDays(start, steps), 'yyyy-MM-dd')
     case 'week':
-      return formatDate(addWeeks(new Date(`${key}T00:00:00`), 1), 'yyyy-MM-dd')
+      return formatDate(addWeeks(start, steps), 'yyyy-MM-dd')
     case 'month':
-      return formatDate(addMonths(new Date(`${key}-01T00:00:00`), 1), 'yyyy-MM')
+      return formatDate(addMonths(start, steps), 'yyyy-MM')
     case 'year':
-      return formatDate(addYears(new Date(`${key}-01-01T00:00:00`), 1), 'yyyy')
+      return formatDate(addYears(start, steps), 'yyyy')
+  }
+}
+
+/** How many periods `to` comes after `from`. */
+function grainDistance(grain: ChartDateGrain, from: string, to: string): number {
+  const start = grainDate(grain, from)
+  const end = grainDate(grain, to)
+  switch (grain) {
+    case 'day':
+      return differenceInCalendarDays(end, start)
+    case 'week':
+      // Both are Mondays, so the days between them divide evenly.
+      return Math.round(differenceInCalendarDays(end, start) / 7)
+    case 'month':
+      return differenceInCalendarMonths(end, start)
+    case 'year':
+      return end.getFullYear() - start.getFullYear()
   }
 }
 
@@ -295,13 +356,26 @@ function grainPageLabel(grain: ChartDateGrain, key: string): string {
   return `${formatDate(start, 'MMM d')}–${formatDate(end, 'd, yyyy')}`
 }
 
+/** Records by calendar period, from the first period to the last. */
+interface Timeline {
+  byKey: Map<string, RecordRow[]>
+  first: string
+  /** Every period in the run, the empty ones included. */
+  length: number
+}
+
 /**
- * Buckets by calendar period. Records with no readable date sit outside the
- * timeline entirely and are left out, and every period between the first and
- * last one is emitted even when empty — a month nobody wrote in is a real zero,
- * and skipping it would bend the line.
+ * Lays records out by calendar period. Records with no readable date sit
+ * outside the timeline entirely and are left out. The run goes from the first
+ * period `counts` accepts to the last — all of them, unless told otherwise —
+ * and is undefined when there isn't one.
  */
-function dateBuckets(records: RecordRow[], field: Field, grain: ChartDateGrain): RawBucket[] {
+function timelineOf(
+  records: RecordRow[],
+  field: Field,
+  grain: ChartDateGrain,
+  counts: (records: RecordRow[]) => boolean = () => true
+): Timeline | undefined {
   const byKey = new Map<string, RecordRow[]>()
   for (const record of records) {
     const parts = fieldDateParts(field, cellValue(field, record))
@@ -311,23 +385,33 @@ function dateBuckets(records: RecordRow[], field: Field, grain: ChartDateGrain):
     if (bucket) bucket.push(record)
     else byKey.set(key, [record])
   }
-  if (byKey.size === 0) return []
+  const keys = [...byKey.keys()].filter((key) => counts(byKey.get(key) ?? [])).sort()
+  if (keys.length === 0) return undefined
+  const first = keys[0]
+  return { byKey, first, length: grainDistance(grain, first, keys[keys.length - 1]) + 1 }
+}
 
-  const keys = [...byKey.keys()].sort()
-  const filled: RawBucket[] = []
-  const last = keys[keys.length - 1]
-  // Guarded by the key it is walking toward rather than a count, so a corrupt
-  // date can't spin this forever.
-  for (let key = keys[0]; key <= last; key = grainNext(grain, key)) {
-    filled.push({
+/**
+ * The timeline's buckets from `start` up to `end`. Every period is emitted even
+ * when empty — a month nobody wrote in is real, and skipping it would bend the
+ * line. Only the window on show is built, so one record dated centuries off
+ * costs nothing and never crowds out the rest of the run.
+ */
+function timelineBuckets(
+  timeline: Timeline,
+  grain: ChartDateGrain,
+  start: number,
+  end: number
+): RawBucket[] {
+  return Array.from({ length: Math.max(0, end - start) }, (_, index) => {
+    const key = grainAdd(grain, timeline.first, start + index)
+    return {
       key,
       label: grainLabel(grain, key),
-      colorIndex: 0,
-      records: byKey.get(key) ?? []
-    })
-    if (filled.length > 2000) break
-  }
-  return filled
+      colorIndex: index,
+      records: timeline.byKey.get(key) ?? []
+    }
+  })
 }
 
 /**
@@ -394,13 +478,7 @@ function multiValueBuckets(records: RecordRow[], field: Field, tables: Table[]):
   return buckets
 }
 
-function rawBuckets(
-  records: RecordRow[],
-  field: Field,
-  grain: ChartDateGrain,
-  tables: Table[]
-): RawBucket[] {
-  if (isDateGroupField(field)) return dateBuckets(records, field, grain)
+function categoryBuckets(records: RecordRow[], field: Field, tables: Table[]): RawBucket[] {
   if (field.type === 'multiSelect' || field.type === 'relation') {
     return multiValueBuckets(records, field, tables)
   }
@@ -491,15 +569,15 @@ export function chartData(
   let pageLabel: string | undefined
 
   if (pageField) {
-    const periods = dateBuckets(records, pageField, grain)
-    const pageCount = Math.max(1, periods.length)
+    const timeline = timelineOf(records, pageField, grain)
+    const pageCount = timeline?.length ?? 1
     paged = Math.min(Math.max(Math.trunc(page), 0), pageCount - 1)
-    const periodIndex = periods.length - paged - 1
-    const period = periods[periodIndex]
-    if (period) {
+    const periodIndex = pageCount - paged - 1
+    if (timeline) {
+      const [period] = timelineBuckets(timeline, grain, periodIndex, periodIndex + 1)
       records = period.records
       trimmedBefore = periodIndex
-      trimmedAfter = periods.length - periodIndex - 1
+      trimmedAfter = paged
       pageLabel = grainPageLabel(grain, period.key)
     } else {
       records = []
@@ -509,69 +587,77 @@ export function chartData(
   const recordIds = records.map((record) => record.id)
   const total = aggregateRecords(records, spec.aggregate, valueField)
   if (spec.type === 'metric' || !groupField) {
-    return { ...EMPTY_DATA, total: total ?? 0, recordCount: records.length, recordIds }
+    return { ...EMPTY_DATA, total, recordCount: records.length, recordIds }
   }
 
-  // The bucket's own records ride along until folding is done, so an "Other"
-  // average is taken over records rather than over averages.
-  const aggregated = rawBuckets(records, groupField, grain, tables).flatMap((bucket) => {
-    // A chronological bucket stays even when it's empty: the gap is the point.
-    if (bucket.records.length === 0 && !chronological) return []
-    const value = aggregateRecords(bucket.records, spec.aggregate, valueField)
-    if (value === undefined) return []
-    return [{ ...bucket, value, count: bucket.records.length }]
-  })
-
   const limit = effectiveLimit(spec)
-  let plotted = aggregated
+  let plotted: (RawBucket & { value: number | undefined; count: number })[] = []
   let folded = 0
 
   if (chronological) {
     // A timeline can't fold its tail into "Other" without lying about when
     // things happened, so it draws one window at a time, starting at the
-    // recent end, and says which stretch of the run that is.
-    const pageCount = Math.max(1, Math.ceil(plotted.length / limit))
+    // recent end, and says which stretch of the run that is. The run starts
+    // and ends on something measured; in between, a period that has nothing to
+    // measure keeps its place as a gap.
+    const timeline = timelineOf(
+      records,
+      groupField,
+      grain,
+      (inPeriod) => aggregateRecords(inPeriod, spec.aggregate, valueField) !== undefined
+    )
+    const length = timeline?.length ?? 0
+    const pageCount = Math.max(1, Math.ceil(length / limit))
     paged = Math.min(Math.max(Math.trunc(page), 0), pageCount - 1)
-    const end = Math.max(0, plotted.length - paged * limit)
+    const end = Math.max(0, length - paged * limit)
     const start = Math.max(0, end - limit)
     trimmedBefore = start
-    trimmedAfter = plotted.length - end
-    plotted = plotted.slice(start, end)
+    trimmedAfter = length - end
+    plotted = (timeline ? timelineBuckets(timeline, grain, start, end) : []).map((bucket) => ({
+      ...bucket,
+      value: aggregateRecords(bucket.records, spec.aggregate, valueField),
+      count: bucket.records.length
+    }))
   } else {
+    // The bucket's own records ride along until folding is done, so an "Other"
+    // average is taken over records rather than over averages.
+    let categories = categoryBuckets(records, groupField, tables).flatMap((bucket) => {
+      if (bucket.records.length === 0) return []
+      const value = aggregateRecords(bucket.records, spec.aggregate, valueField)
+      if (value === undefined) return []
+      return [{ ...bucket, value, count: bucket.records.length }]
+    })
     const sort = effectiveSort(spec, groupField)
     if (sort !== 'category') {
-      plotted = [...plotted].sort((a, b) =>
+      categories = [...categories].sort((a, b) =>
         sort === 'valueAsc' ? a.value - b.value : b.value - a.value
       )
     }
-    if (plotted.length > limit) {
+    plotted = categories
+    if (categories.length > limit) {
       // Ranked by value however the axis is ordered, so "Other" always holds
       // the smallest categories rather than the last ones alphabetically.
       const kept = new Set(
-        [...plotted]
+        [...categories]
           .sort((a, b) => b.value - a.value)
           .slice(0, limit - 1)
           .map((bucket) => bucket.key)
       )
-      const tail = plotted.filter((bucket) => !kept.has(bucket.key))
+      const tail = categories.filter((bucket) => !kept.has(bucket.key))
+      const tailRecords = tail.flatMap((bucket) => bucket.records)
       folded = tail.length
       plotted = [
-        ...plotted.filter((bucket) => kept.has(bucket.key)),
+        ...categories.filter((bucket) => kept.has(bucket.key)),
         {
           key: OTHER_BUCKET_KEY,
           label: `Other (${folded})`,
           colorIndex: -1,
-          records: tail.flatMap((bucket) => bucket.records),
+          records: tailRecords,
           // Only totals add up across folded categories — an average of
           // averages isn't one — so the rest re-aggregate the tail's records.
-          value:
-            spec.aggregate === 'count' || spec.aggregate === 'sum'
-              ? tail.reduce((sum, bucket) => sum + bucket.value, 0)
-              : (aggregateRecords(
-                  tail.flatMap((bucket) => bucket.records),
-                  spec.aggregate,
-                  valueField
-                ) ?? 0),
+          value: ADDITIVE_AGGREGATES.includes(spec.aggregate)
+            ? tail.reduce((sum, bucket) => sum + bucket.value, 0)
+            : aggregateRecords(tailRecords, spec.aggregate, valueField),
           count: tail.reduce((sum, bucket) => sum + bucket.count, 0)
         }
       ]
@@ -579,19 +665,19 @@ export function chartData(
   }
 
   const buckets: ChartBucket[] = plotted.map(
-    ({ key, label, colorIndex, value, count, records }, index) => ({
+    ({ key, label, colorIndex, value, count, records }) => ({
       key,
       label,
-      colorIndex: chronological ? index : colorIndex,
+      colorIndex,
       value,
       count,
       recordIds: [...new Set(records.map((record) => record.id))]
     })
   )
-  if (spec.type === 'donut' && buckets.some((bucket) => bucket.value < 0)) {
+  if (spec.type === 'donut' && buckets.some((bucket) => (bucket.value ?? 0) < 0)) {
     return {
       ...EMPTY_DATA,
-      total: total ?? 0,
+      total,
       recordCount: records.length,
       recordIds,
       note: 'A donut can\u2019t show negative values \u2014 try a bar chart.'
@@ -599,7 +685,7 @@ export function chartData(
   }
   return {
     buckets,
-    total: total ?? 0,
+    total,
     recordCount: records.length,
     recordIds,
     folded,
@@ -610,23 +696,54 @@ export function chartData(
   }
 }
 
-/** Full-precision value text, for tooltips, direct labels and the table twin. */
-export function formatChartValue(value: number, aggregate: ChartAggregate): string {
-  if (!Number.isFinite(value)) return '—'
-  return value.toLocaleString(undefined, {
-    maximumFractionDigits: aggregate === 'count' ? 0 : 2
-  })
+/** What stands in for a value there was nothing to measure. */
+const NO_VALUE = '\u2014'
+
+/** The format a chart's figures take on: that of the field it measures. A
+ *  record count has none, and `progress` describes one cell's share of a goal,
+ *  which a total isn't — the table's footer leaves it out too. */
+export function chartNumberFormat(spec: ChartSpec, fields: Field[]): NumberFormat | undefined {
+  if (spec.aggregate === 'count') return undefined
+  const format = fields.find((f) => f.id === spec.valueFieldId)?.numberFormat
+  return format?.style === 'progress' ? undefined : format
 }
 
-/** Shortened for a headline figure or an axis tick, where the digits matter
- *  less than the magnitude: 1,284 · 12.9K · 4.2M. */
-export function formatCompactValue(value: number): string {
-  if (!Number.isFinite(value)) return '—'
+/** Full-precision value text, for tooltips, direct labels and the table twin. */
+export function formatChartValue(value: number | undefined, format?: NumberFormat): string {
+  if (value === undefined || !Number.isFinite(value)) return NO_VALUE
+  if (!format) return value.toLocaleString(undefined, { maximumFractionDigits: 2 })
+  // A plain number format with no set precision prints whatever a cell holds,
+  // which for an average is a run of digits nobody typed.
+  const unrounded = format.style === 'decimal' && format.precision === undefined
+  return formatNumberValue(unrounded ? Number(value.toFixed(2)) : value, format)
+}
+
+/** Shortened for an axis tick or a tight label, where the digits matter less
+ *  than the magnitude: 1,284 · $12.9K · 4.2M. */
+export function formatCompactValue(value: number | undefined, format?: NumberFormat): string {
+  if (value === undefined || !Number.isFinite(value)) return NO_VALUE
+  if (format?.style === 'percent') return `${compactNumber(value * 100)}%`
+  if (format?.style === 'currency') {
+    return `${value < 0 ? '-' : ''}${format.currency ?? '$'}${compactNumber(Math.abs(value))}`
+  }
+  return compactNumber(value)
+}
+
+function compactNumber(value: number): string {
   const magnitude = Math.abs(value)
   if (magnitude < 10_000) {
     return value.toLocaleString(undefined, { maximumFractionDigits: magnitude < 100 ? 2 : 0 })
   }
   return value.toLocaleString(undefined, { notation: 'compact', maximumFractionDigits: 1 })
+}
+
+/** A number tile's figure: as its field writes it while that's short enough to
+ *  read at a glance, and shortened past that. */
+export function formatHeadlineValue(value: number | undefined, format?: NumberFormat): string {
+  const shown = format?.style === 'percent' ? (value ?? 0) * 100 : (value ?? 0)
+  return format && Math.abs(shown) < 10_000
+    ? formatChartValue(value, format)
+    : formatCompactValue(value, format)
 }
 
 /**
@@ -636,7 +753,8 @@ export function formatCompactValue(value: number): string {
  * A scale whose values are all whole numbers — a record count, most often —
  * never steps in fractions: "1.5 records" is not a quantity.
  */
-export function chartTicks(values: number[], count = 4): number[] {
+export function chartTicks(measured: (number | undefined)[], count = 4): number[] {
+  const values = measured.filter((value) => value !== undefined)
   const max = Math.max(0, ...values)
   const min = Math.min(0, ...values)
   if (max === min) return [0, 1]

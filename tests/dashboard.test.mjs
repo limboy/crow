@@ -2,13 +2,23 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { loadApp } from './support/app.mjs'
 
-const [{ chartData }, { applyFilters }, { deleteField, duplicateChart }, { migrateProject }] =
+const [charts, { applyFilters }, { deleteField, duplicateChart }, { migrateProject }] =
   await loadApp(
     '/src/renderer/src/lib/charts.ts',
     '/src/renderer/src/lib/derive.ts',
     '/src/renderer/src/lib/ops.ts',
     '/src/shared/migrate.ts'
   )
+const {
+  aggregatesFor,
+  chartData,
+  chartIssue,
+  chartNumberFormat,
+  formatChartValue,
+  formatCompactValue,
+  formatHeadlineValue,
+  withValidAggregate
+} = charts
 const fields = [
   { id: 'name', name: 'Name', type: 'text' },
   { id: 'value', name: 'Value', type: 'number' },
@@ -265,4 +275,120 @@ test('categorical donut and line charts page through a separate date field week 
     [emptyMiddleWeek.trimmedBefore, emptyMiddleWeek.trimmedAfter, emptyMiddleWeek.page],
     [1, 1, 1]
   )
+})
+
+test('one record dated far off never crowds recent periods out of a timeline', () => {
+  const daily = { ...spec, type: 'line', aggregate: 'count', groupByFieldId: 'date', dateGrain: 'day' }
+  const rows = [
+    record('typo', 1, '0202-01-01'),
+    record('old', 1, '2015-01-01'),
+    record('a', 1, '2026-12-24'),
+    record('b', 1, '2026-12-25')
+  ]
+  const latest = chartData(daily, fields, rows.slice(1))
+  assert.equal(latest.buckets.length, 8)
+  assert.equal(latest.buckets.at(-1).key, '2026-12-25')
+  assert.deepEqual(latest.buckets.slice(-3).map((b) => b.value), [0, 1, 1])
+  assert.equal(latest.trimmedAfter, 0)
+  // Jan 1 2015 to Dec 25 2026, both included, less the eight on show.
+  assert.equal(latest.trimmedBefore, 4377 - 8)
+  const oldest = chartData(daily, fields, rows.slice(1), [], 1e9)
+  assert.equal(oldest.buckets[0].key, '2015-01-01')
+  assert.equal(oldest.trimmedBefore, 0)
+  assert.equal(chartData(daily, fields, rows).buckets.at(-1).key, '2026-12-25')
+
+  const paged = { ...daily, type: 'bar', groupByFieldId: 'name', pageByFieldId: 'date' }
+  assert.equal(chartData(paged, fields, rows).pageLabel, 'Dec 25, 2026')
+})
+
+test('every grain steps from its first period to its last without skipping', () => {
+  const rows = [record('a', 1, '2024-12-30'), record('b', 1, '2026-01-31')]
+  const run = (dateGrain) =>
+    chartData(
+      { ...spec, type: 'line', aggregate: 'count', groupByFieldId: 'date', dateGrain, limit: 100 },
+      fields,
+      rows
+    )
+  for (const [grain, length, first, last] of [
+    ['week', 57, '2024-12-30', '2026-01-26'],
+    ['month', 14, '2024-12', '2026-01'],
+    ['year', 3, '2024', '2026']
+  ]) {
+    const { buckets } = run(grain)
+    assert.equal(buckets.length, length, grain)
+    assert.equal(new Set(buckets.map((b) => b.key)).size, length, grain)
+    assert.deepEqual([buckets[0].key, buckets.at(-1).key], [first, last])
+    assert.deepEqual([buckets[0].count, buckets.at(-1).count], [1, 1])
+  }
+})
+
+test('a period with nothing to average is a gap, and one with nothing to sum is zero', () => {
+  const rows = [
+    record('undated-price', undefined, '2025-12-01'),
+    record('jan', 10, '2026-01-01'),
+    record('feb', undefined, '2026-02-01'),
+    record('apr', 20, '2026-04-01'),
+    record('may', undefined, '2026-05-01')
+  ]
+  const line = { ...spec, type: 'line', groupByFieldId: 'date' }
+  const average = chartData({ ...line, aggregate: 'average' }, fields, rows)
+  // The run starts and ends on something measured.
+  assert.deepEqual(
+    average.buckets.map((b) => [b.key, b.value, b.count]),
+    [
+      ['2026-01', 10, 1],
+      ['2026-02', undefined, 1],
+      ['2026-03', undefined, 0],
+      ['2026-04', 20, 1]
+    ]
+  )
+  assert.deepEqual(
+    chartData(line, fields, rows).buckets.map((b) => b.value),
+    [0, 10, 0, 0, 20, 0]
+  )
+  assert.deepEqual(charts.chartTicks([10, undefined, 20]), charts.chartTicks([10, 20]))
+})
+
+test('a number tile with nothing to measure says so instead of zero', () => {
+  const rows = [record('a', undefined, '2026-01-01')]
+  for (const aggregate of ['average', 'median', 'min', 'max']) {
+    const { total } = chartData({ ...spec, aggregate }, fields, rows)
+    assert.equal(total, undefined)
+    assert.equal(formatHeadlineValue(total), '\u2014')
+  }
+  assert.equal(chartData(spec, fields, rows).total, 0)
+  assert.equal(chartData({ ...spec, aggregate: 'count' }, fields, []).total, 0)
+})
+
+test('donuts take only measures that add up', () => {
+  const donut = { ...spec, type: 'donut', groupByFieldId: 'name' }
+  assert.deepEqual(aggregatesFor('donut').map((info) => info.key), ['count', 'sum'])
+  assert.equal(aggregatesFor('bar').length, 6)
+  assert.equal(chartIssue(donut, fields), undefined)
+  const averaging = { ...donut, aggregate: 'average' }
+  assert.match(chartIssue(averaging, fields), /count or a sum/)
+  assert.deepEqual(withValidAggregate(averaging), donut)
+  const bar = { ...averaging, type: 'bar' }
+  assert.equal(withValidAggregate(bar), bar)
+})
+
+test('chart figures are written the way the measured field writes them', () => {
+  const formatOf = (numberFormat, aggregate = 'sum') =>
+    chartNumberFormat({ ...spec, aggregate }, [
+      { id: 'value', name: 'Value', type: 'number', numberFormat }
+    ])
+  const dollars = formatOf({ style: 'currency', currency: '$' })
+  assert.equal(formatChartValue(1284.5, dollars), '$1,284.50')
+  assert.equal(formatHeadlineValue(1284.5, dollars), '$1,284.50')
+  assert.equal(formatHeadlineValue(-12_900, dollars), '-$12.9K')
+  assert.equal(formatCompactValue(500, dollars), '$500')
+  const percent = formatOf({ style: 'percent' })
+  assert.equal(formatChartValue(0.256, percent), '25.6%')
+  assert.equal(formatCompactValue(0.5, percent), '50%')
+  const decimal = formatOf({ style: 'decimal' })
+  assert.equal(formatChartValue(10 / 3, decimal), '3.33')
+  // A count is of records, not of dollars, and a total isn't a share of a goal.
+  assert.equal(formatOf({ style: 'currency' }, 'count'), undefined)
+  assert.equal(formatOf({ style: 'progress' }), undefined)
+  assert.equal(formatChartValue(1284.5), '1,284.5')
 })
