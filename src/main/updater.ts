@@ -25,7 +25,7 @@ export async function installReadyUpdate(): Promise<void> {
   if (!readyVersion) return
   // Open documents are settled first: the install closes every window, and a
   // document window that hasn't settled would refuse to go.
-  await settleAll()
+  if (!(await settleAll())) return
   // Installs the downloaded update and relaunches the app.
   autoUpdater.quitAndInstall()
 }

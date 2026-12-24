@@ -27,6 +27,8 @@ jobs:
 
       - run: npm run typecheck
 
+      - run: npm test
+
       - run: npm run build
 
       - run: npm run build:quicklook
@@ -38,10 +40,10 @@ jobs:
       # electron-builder always finds it already existing and just uploads to it,
       # so there's nothing left to race over.
       #
-      # Created directly as public (no --draft) to match publish.releaseType: release
-      # in electron-builder.yml — electron-builder reuses whatever release it finds
-      # by tag as-is, draft or not, so if this created a draft the build would land
-      # as a draft forever regardless of that release-type setting.
+      # Created as a draft, so a build that fails halfway — signing, notarizing, an
+      # upload — never shows up as a public release with nothing (or not everything)
+      # in it. electron-builder uploads to a draft it finds by tag but never publishes
+      # it, so the last step below does that once every asset is there.
       #
       # --generate-notes has GitHub build the release body from the commits (and any
       # PRs) since the previous release tag, so there's no separate changelog to
@@ -52,7 +54,7 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME}"
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "${tag#v}" --generate-notes
+            gh release create "$tag" --draft --repo "$GITHUB_REPOSITORY" --title "${tag#v}" --generate-notes
           fi
 
       - name: Build and publish (macOS, Apple Silicon)
@@ -67,3 +69,21 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: npx electron-builder --mac --arm64 --publish always
+
+      # Goes live here, with no manual step: everything above has to have passed. The
+      # assets are checked because electron-builder skips an upload it thinks doesn't
+      # belong in the release with a warning rather than an error, and existing
+      # installs update from latest-mac.yml and the zip.
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          assets="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          for wanted in '\.dmg$' '\.zip$' '^latest-mac\.yml$'; do
+            if ! grep -q "$wanted" <<<"$assets"; then
+              echo "::error::Release $tag has no asset matching $wanted; leaving it as a draft."
+              exit 1
+            fi
+          done
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false

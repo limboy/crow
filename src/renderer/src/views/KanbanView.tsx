@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import {
   DndContext,
   DragOverlay,
@@ -19,7 +19,7 @@ import { ValueDisplay } from '@/components/ValueDisplay'
 import { FieldDialog } from '@/components/FieldDialog'
 import { FieldsPopover } from '@/components/toolbar/FieldsPopover'
 import {
-  getFindCellState,
+  getFindCardState,
   useViewFind,
   ViewFindControl,
   type ViewFindController
@@ -47,6 +47,7 @@ import { imageAspectRatioInfo } from '@/lib/imageAspect'
 import * as ops from '@/lib/ops'
 import { useProjectTables } from '@/lib/relations'
 import type { TableUpdater } from '@/lib/queries'
+import { useGradualList } from '@/lib/useGradualList'
 import { cn } from '@/lib/utils'
 
 type KanbanViewType = Extract<View, { type: 'kanban' }>
@@ -85,30 +86,44 @@ export function KanbanView({
     )
   }
 
-  const cardFields = table.fields.filter(
-    (f) =>
-      !config.hiddenFieldIds.includes(f.id) && f.id !== groupField?.id && f.id !== imageField?.id
+  // Tied to the data and the view's configuration, as in TableView, so that
+  // picking up a card or typing in find doesn't filter and sort all over again
+  // — and so the cards get the same props, and don't render again either.
+  const imageFieldId = imageField?.id
+  const groupFieldId = groupField?.id
+  const cardFields = useMemo(
+    () =>
+      table.fields.filter(
+        (f) =>
+          !config.hiddenFieldIds.includes(f.id) && f.id !== groupFieldId && f.id !== imageFieldId
+      ),
+    [table.fields, config.hiddenFieldIds, groupFieldId, imageFieldId]
   )
-  const findFields = table.fields.filter(
-    (field) =>
-      field.id === table.fields[0]?.id ||
-      cardFields.some((candidate) => candidate.id === field.id)
+  /** What a card shows as text: its title, which is always the first field,
+   *  and the fields listed under it. */
+  const findFields = useMemo(
+    () => table.fields.filter((f, index) => index === 0 || cardFields.includes(f)),
+    [table.fields, cardFields]
   )
 
   // Sorting before grouping is what orders the cards inside each column,
   // since groupRecords keeps the order it's handed.
-  const derived = applySorts(
-    applyFilters(table.records, config.filters, table.fields, config.filterMatch),
-    config.sorts,
-    table.fields,
-    tables
+  const derived = useMemo(
+    () =>
+      applySorts(
+        applyFilters(table.records, config.filters, table.fields, config.filterMatch),
+        config.sorts,
+        table.fields,
+        tables
+      ),
+    [table.records, table.fields, config.filters, config.filterMatch, config.sorts, tables]
   )
-  const groups = groupField ? groupRecords(derived, groupField) : []
-  const find = useViewFind(
-    groups.flatMap((group) => group.records),
-    findFields,
-    tables
+  const groups = useMemo(
+    () => (groupField ? groupRecords(derived, groupField) : []),
+    [derived, groupField]
   )
+  const displayedRecords = useMemo(() => groups.flatMap((group) => group.records), [groups])
+  const find = useViewFind(displayedRecords, findFields, tables)
 
   const handleDragStart = (event: DragStartEvent): void => {
     setActiveRecordId(String(event.active.id))
@@ -202,6 +217,7 @@ export function KanbanView({
                 imageField={imageField}
                 aspectRatio={config.imageAspectRatio}
                 find={find}
+                findFields={findFields}
                 onOpenRecord={onOpenRecord}
                 onAddCard={() =>
                   update((p) =>
@@ -222,6 +238,7 @@ export function KanbanView({
               record={activeRecord}
               cardFields={cardFields}
               titleField={table.fields[0]}
+              title={cardTitle(table.fields[0], activeRecord, tables)}
               imageField={imageField}
               aspectRatio={config.imageAspectRatio}
               className="rotate-2 shadow-lg"
@@ -298,6 +315,7 @@ function KanbanColumn({
   imageField,
   aspectRatio,
   find,
+  findFields,
   onOpenRecord,
   onAddCard
 }: {
@@ -307,10 +325,18 @@ function KanbanColumn({
   imageField?: Field
   aspectRatio?: ImageAspectRatio
   find: ViewFindController
+  findFields: Field[]
   onOpenRecord: (recordId: string) => void
   onAddCard: () => void
 }): React.JSX.Element {
   const { setNodeRef, isOver } = useDroppable({ id: group.key })
+  const tables = useProjectTables()
+  const activeRecordId = find.matches[find.currentIndex]?.recordId
+  const activeIndex = useMemo(
+    () => (activeRecordId ? group.records.findIndex((record) => record.id === activeRecordId) : -1),
+    [group.records, activeRecordId]
+  )
+  const { count, sentinelRef } = useGradualList(group.records.length, activeIndex)
 
   return (
     <div
@@ -329,18 +355,24 @@ function KanbanColumn({
         <span className="text-xs tabular-nums text-muted-foreground">{group.records.length}</span>
       </div>
       <div className="flex min-h-8 flex-col gap-2 overflow-y-auto px-2 pb-1">
-        {group.records.map((record) => (
-          <DraggableCard
-            key={record.id}
-            record={record}
-            cardFields={cardFields}
-            titleField={titleField}
-            imageField={imageField}
-            aspectRatio={aspectRatio}
-            find={find}
-            onOpen={() => onOpenRecord(record.id)}
-          />
-        ))}
+        {group.records.slice(0, count).map((record) => {
+          const found = getFindCardState(find, record.id, findFields)
+          return (
+            <DraggableCard
+              key={record.id}
+              record={record}
+              cardFields={cardFields}
+              titleField={titleField}
+              title={cardTitle(titleField, record, tables)}
+              imageField={imageField}
+              aspectRatio={aspectRatio}
+              matched={found.matched}
+              active={found.active}
+              onOpen={onOpenRecord}
+            />
+          )
+        })}
+        {count < group.records.length && <div ref={sentinelRef} className="h-px shrink-0" />}
       </div>
       <button
         className="mx-2 mb-2 flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
@@ -353,61 +385,48 @@ function KanbanColumn({
   )
 }
 
-function DraggableCard({
-  record,
-  cardFields,
-  titleField,
-  imageField,
-  aspectRatio,
-  find,
-  onOpen
-}: {
+interface KanbanCardProps {
   record: RecordRow
   cardFields: Field[]
   titleField?: Field
+  title: string
   imageField?: Field
   aspectRatio?: ImageAspectRatio
-  find: ViewFindController
-  onOpen: () => void
-}): React.JSX.Element {
-  const { setNodeRef, attributes, listeners, isDragging } = useDraggable({ id: record.id })
+  /** Whether find matches something on the card, and whether it's on it now. */
+  matched?: boolean
+  active?: boolean
+  onOpen?: (recordId: string) => void
+  className?: string
+}
+
+function cardTitle(field: Field | undefined, record: RecordRow, tables: Table[]): string {
+  return field ? displayValue(field, cellValue(field, record), tables) : ''
+}
+
+/** Renders again whenever a drag starts, ends or crosses a column, which is
+ *  why the card inside is memoized. */
+function DraggableCard(props: KanbanCardProps): React.JSX.Element {
+  const { setNodeRef, attributes, listeners, isDragging } = useDraggable({ id: props.record.id })
 
   return (
     <div ref={setNodeRef} {...attributes} {...listeners} className={cn(isDragging && 'opacity-40')}>
-      <KanbanCard
-        record={record}
-        cardFields={cardFields}
-        titleField={titleField}
-        imageField={imageField}
-        aspectRatio={aspectRatio}
-        find={find}
-        onClick={onOpen}
-      />
+      <KanbanCard {...props} />
     </div>
   )
 }
 
-function KanbanCard({
+const KanbanCard = memo(function KanbanCard({
   record,
   cardFields,
   titleField,
+  title,
   imageField,
   aspectRatio,
-  find,
-  onClick,
+  matched = false,
+  active = false,
+  onOpen,
   className
-}: {
-  record: RecordRow
-  cardFields: Field[]
-  titleField?: Field
-  imageField?: Field
-  aspectRatio?: ImageAspectRatio
-  find?: ViewFindController
-  onClick?: () => void
-  className?: string
-}): React.JSX.Element {
-  const tables = useProjectTables()
-  const title = titleField ? displayValue(titleField, cellValue(titleField, record), tables) : ''
+}: KanbanCardProps): React.JSX.Element {
   const detailFields = cardFields.filter(
     (f) => f.id !== titleField?.id && !isEmptyValue(f, cellValue(f, record))
   )
@@ -415,26 +434,17 @@ function KanbanCard({
   // url either way — or nothing, for a video with no cover captured yet.
   const imageUrl = imageField ? coverImageUrl(imageField, record.values[imageField.id]) : undefined
   const ImagePlaceholderIcon = imageField ? fieldTypeInfo(imageField.type).icon : ImageIcon
-  const findStates = find
-    ? [...(titleField ? [titleField] : []), ...detailFields].map((field) =>
-        getFindCellState(find, record.id, field.id)
-      )
-    : []
-  const cardFindState = {
-    matched: findStates.some((state) => state.matched),
-    active: findStates.some((state) => state.active)
-  }
 
   return (
     <div
-      data-find-active={cardFindState.active ? 'true' : undefined}
+      data-find-active={active ? 'true' : undefined}
       className={cn(
         'overflow-hidden rounded-md border bg-card shadow-xs transition-shadow hover:shadow-sm',
-        cardFindState.matched && 'ring-4 ring-find-match',
-        cardFindState.active && 'ring-find-highlight',
+        matched && 'ring-4 ring-find-match',
+        active && 'ring-find-highlight',
         className
       )}
-      onClick={onClick}
+      onClick={onOpen && (() => onOpen(record.id))}
     >
       {imageField && (
         <div
@@ -444,7 +454,7 @@ function KanbanCard({
           )}
         >
           {imageUrl ? (
-            <img src={imageUrl} alt="" className="h-full w-full object-cover" />
+            <img src={imageUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
           ) : (
             <ImagePlaceholderIcon className="size-5 text-muted-foreground/40" />
           )}
@@ -466,4 +476,4 @@ function KanbanCard({
       </div>
     </div>
   )
-}
+})

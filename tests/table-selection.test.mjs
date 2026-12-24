@@ -1,18 +1,8 @@
 import assert from 'node:assert/strict'
-import { after, test } from 'node:test'
-import { resolve } from 'node:path'
-import { createServer } from 'vite'
+import { test } from 'node:test'
+import { loadApp } from './support/app.mjs'
 
-const server = await createServer({
-  configFile: false,
-  server: { middlewareMode: true },
-  optimizeDeps: { noDiscovery: true },
-  resolve: { alias: { '@': resolve('src/renderer/src') } }
-})
-after(() => server.close())
-const { updateRowSelection } = await server.ssrLoadModule(
-  '/src/renderer/src/lib/rowSelection.ts'
-)
+const [{ updateRowSelection }] = await loadApp('/src/renderer/src/lib/rowSelection.ts')
 
 const rows = ['a', 'b', 'c', 'd', 'e']
 

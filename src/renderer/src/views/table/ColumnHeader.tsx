@@ -1,0 +1,164 @@
+import { ChevronDown } from 'lucide-react'
+import type {
+  AudioPlaybackConfig,
+  AudioRepeatMode,
+  AudioShuffleMode,
+  Field
+} from '@shared/types'
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger
+} from '@/components/ui/dropdown-menu'
+import { fieldTypeInfo } from '@/lib/fields'
+
+/** A column's heading: the field's name, its menu, and the resize handle. */
+export function ColumnHeader({
+  field,
+  width,
+  playback,
+  onPlaybackChange,
+  onEdit,
+  onInsert,
+  onMoveLeft,
+  onMoveRight,
+  onDelete,
+  onResizeStart
+}: {
+  field: Field
+  width: number
+  playback?: AudioPlaybackConfig
+  onPlaybackChange: (playback: AudioPlaybackConfig) => void
+  onEdit: () => void
+  /** Adds a field beside this one: 0 puts it to the left, 1 to the right. */
+  onInsert: (offset: 0 | 1) => void
+  /** Unset at the edge of the table, where there's nowhere to move to. */
+  onMoveLeft?: () => void
+  onMoveRight?: () => void
+  /** Unset for a table's only field, which has to stay. */
+  onDelete?: () => void
+  onResizeStart: (event: React.MouseEvent) => void
+}): React.JSX.Element {
+  const info = fieldTypeInfo(field.type)
+  return (
+    <th
+      style={{ width, minWidth: width, maxWidth: width }}
+      className="relative h-8 border-b border-r p-0 text-left font-normal"
+    >
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <button className="flex h-full w-full items-center gap-1.5 px-2 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+              <info.icon className="size-3.5 shrink-0" />
+              <span className="truncate">{field.name}</span>
+              <ChevronDown className="ml-auto size-3 shrink-0 opacity-50" />
+            </button>
+          }
+        />
+        <DropdownMenuContent align="start" className="w-auto min-w-36">
+          <DropdownMenuItem onClick={onEdit}>Edit field</DropdownMenuItem>
+          {field.type === 'audio' && (
+            <PlaybackItems playback={playback} onChange={onPlaybackChange} />
+          )}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onClick={() => onInsert(0)}>Insert left</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => onInsert(1)}>Insert right</DropdownMenuItem>
+          {(onMoveLeft || onMoveRight) && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={!onMoveLeft} onClick={onMoveLeft}>
+                Move left
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!onMoveRight} onClick={onMoveRight}>
+                Move right
+              </DropdownMenuItem>
+            </>
+          )}
+          {onDelete && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onClick={onDelete}>
+                Delete field
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        onMouseDown={onResizeStart}
+        className="group absolute inset-y-0 right-0 w-2 -mr-1 cursor-col-resize touch-none select-none"
+      >
+        <div className="mx-auto h-full w-0.5 bg-transparent group-hover:bg-ring/50 group-active:bg-ring" />
+      </div>
+    </th>
+  )
+}
+
+/** How an audio column plays through its clips. */
+function PlaybackItems({
+  playback,
+  onChange
+}: {
+  playback?: AudioPlaybackConfig
+  onChange: (playback: AudioPlaybackConfig) => void
+}): React.JSX.Element {
+  const current: AudioPlaybackConfig = {
+    autoPlayNext: playback?.autoPlayNext ?? true,
+    repeatMode: playback?.repeatMode ?? 'off',
+    shuffleMode: playback?.shuffleMode ?? 'off'
+  }
+  return (
+    <>
+      <DropdownMenuSeparator />
+      <DropdownMenuCheckboxItem
+        checked={current.autoPlayNext}
+        onCheckedChange={(checked) => onChange({ ...current, autoPlayNext: checked === true })}
+      >
+        Auto-play next
+      </DropdownMenuCheckboxItem>
+      {current.autoPlayNext && (
+        <>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>Repeat mode</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <DropdownMenuRadioGroup
+                value={current.repeatMode}
+                onValueChange={(next) =>
+                  onChange({ ...current, repeatMode: next as AudioRepeatMode })
+                }
+              >
+                <DropdownMenuRadioItem value="off">Off</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="one">One</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="all">All</DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>Shuffle mode</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <DropdownMenuRadioGroup
+                value={current.shuffleMode}
+                onValueChange={(next) =>
+                  onChange({ ...current, shuffleMode: next as AudioShuffleMode })
+                }
+              >
+                <DropdownMenuRadioItem value="off">Off</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="on">On</DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        </>
+      )}
+    </>
+  )
+}

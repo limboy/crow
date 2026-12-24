@@ -7,8 +7,9 @@ A lite Airtable-style desktop app built with Electron. It works like a document-
 - **Table view** — show/hide fields, filter rules, multi-sort, group by field, inline cell editing
 - **Kanban view** — group by any single-select field, drag cards between columns
 - **Gallery view** — pick any image field as the card cover
+- **Calendar view** — lay records out by a date field, by month, week or day
 - **Dashboard view** — compose charts from the table's own records: counts, sums and averages as numbers, bars, columns, lines or donuts
-- **Field types** — text, number, single select, multi select, date, checkbox, URL, rating (1–5 stars), image (local file or URL), audio, attachment (any files, opened with the OS default app), link to records
+- **Field types** — text, number, single select, multi select, date, checkbox, URL, rating (1–5 stars), image (local file or URL), audio, video, attachment (any files, opened with the OS default app), link to records, created and last modified time
 - **Linked records** — a `relation` field points a table's rows at rows in another table of the same project (Articles → Comments), single or multiple links per cell
 - **Multiple tables** — switch between a document's tables from the header; each keeps its own schema and views
 - **Self-contained files** — a `.crow` file carries its tables, records, views, and every image, audio clip, video and attachment, so it can be copied, backed up, or shared like any other file
@@ -34,9 +35,18 @@ npm run dev
 npm run build
 ```
 
+## Test
+
+```bash
+npm run typecheck
+npm test
+```
+
+Both run on every push to `main` and every pull request, and again before a release is built.
+
 ## Agent CLI
 
-`cli/crow.mjs` is a zero-dependency CLI that lets scripts and AI agents read and write `.crow` documents — see [cli/README.md](cli/README.md). If a document is open in the app while the CLI edits it, the app picks up the change live. Run `node cli/crow.mjs help` for the full agent-oriented reference, or `npm link` to get a global `crow` command.
+`cli/crow.mjs` is a CLI with nothing to install that lets scripts and AI agents read and write `.crow` documents — see [cli/README.md](cli/README.md). If a document is open in the app while the CLI edits it, the app picks up the change live. Run `node cli/crow.mjs help` for the full agent-oriented reference, or `npm link` to get a global `crow` command.
 
 ## Documents
 
@@ -44,6 +54,7 @@ npm run build
 **Open…** (or double-clicking one) opens an existing one. Each document gets
 its own window, and every edit is written straight into the document — there's
 nothing to save. **Save As…** copies it somewhere new and carries on there.
+Rename or move a document while it's open and its window follows it.
 
 A `.crow` document is a folder — shown by macOS as a single file — holding a
 plain-JSON `data.json` plus every image, audio clip, video and attachment it

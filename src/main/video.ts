@@ -3,11 +3,12 @@ import { promises as fs } from 'fs'
 import { basename, extname, join } from 'path'
 import { randomUUID } from 'crypto'
 import type { VideoValue } from '@shared/types'
-import { projectDir, SAFE_ID } from './storage'
+import { openStoredFile } from './openFile'
+import { mediaDir, projectDir, SAFE_ID } from './storage'
 import { saveMediaAs } from './saveMedia'
 import { serveRangedFile } from './rangedFile'
 
-export const videoDir = (projectId: string): string => join(projectDir(projectId), 'video')
+const videoDir = (projectId: string): string => join(projectDir(projectId), 'video')
 function videoPath(url: string): string | null {
   let parsed: URL
   try {
@@ -30,8 +31,7 @@ function videoPath(url: string): string | null {
 // the original name comes back alongside the url for the cell to keep — the
 // renderer has no other way to learn it from a picked file.
 async function copyIntoVideo(projectId: string, source: string): Promise<VideoValue> {
-  const dir = videoDir(projectId)
-  await fs.mkdir(dir, { recursive: true })
+  const dir = await mediaDir(projectId, 'video')
   const ext = extname(source).toLowerCase() || '.mp4'
   const name = `${randomUUID()}${ext}`
   await fs.copyFile(source, join(dir, name))
@@ -66,8 +66,7 @@ export async function importVideoData(
   data: ArrayBuffer
 ): Promise<string | null> {
   try {
-    const dir = videoDir(projectId)
-    await fs.mkdir(dir, { recursive: true })
+    const dir = await mediaDir(projectId, 'video')
     const ext = extname(name).toLowerCase() || '.mp4'
     const fileName = `${randomUUID()}${ext}`
     // fs.writeFile doesn't accept a raw ArrayBuffer (only Buffer/TypedArray/DataView).
@@ -83,7 +82,7 @@ export async function importVideoData(
  *  a link or an inline player in the renderer: navigating the window to an
  *  `app-video:` url would run the preload — and so expose `window.api` —
  *  against file contents that can have arrived inside an imported project. */
-export async function openVideo(url: string): Promise<boolean> {
+export async function openVideo(win: BrowserWindow | null, url: string): Promise<boolean> {
   const path = videoPath(url)
   if (!path) {
     // A video field may also hold an external url; that one belongs to the
@@ -98,12 +97,7 @@ export async function openVideo(url: string): Promise<boolean> {
     await shell.openExternal(url)
     return true
   }
-  const error = await shell.openPath(path)
-  if (error) {
-    console.error('[openVideo] failed to open', url, error)
-    return false
-  }
-  return true
+  return openStoredFile(win, path)
 }
 
 /** Content types for the extensions the picker offers. Chromium decides

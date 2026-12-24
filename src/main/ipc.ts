@@ -54,14 +54,18 @@ export function registerIpc(): void {
   ipcMain.handle('video:saveAs', (e, url: string) =>
     saveVideoAs(BrowserWindow.fromWebContents(e.sender), url)
   )
-  ipcMain.handle('video:open', (_e, url: string) => openVideo(url))
+  ipcMain.handle('video:open', (e, url: string) =>
+    openVideo(BrowserWindow.fromWebContents(e.sender), url)
+  )
   ipcMain.handle('attachments:pick', (e, projectId: string) =>
     pickAttachments(BrowserWindow.fromWebContents(e.sender), projectId)
   )
   ipcMain.handle('attachments:importData', (_e, projectId: string, name: string, data: ArrayBuffer) =>
     importAttachmentData(projectId, name, data)
   )
-  ipcMain.handle('attachments:open', (_e, url: string) => openAttachment(url))
+  ipcMain.handle('attachments:open', (e, url: string, name?: string) =>
+    openAttachment(BrowserWindow.fromWebContents(e.sender), url, name)
+  )
   ipcMain.handle('attachments:saveAs', (e, url: string, name: string) =>
     saveAttachmentAs(BrowserWindow.fromWebContents(e.sender), url, name)
   )

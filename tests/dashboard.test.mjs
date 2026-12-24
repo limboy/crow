@@ -1,18 +1,14 @@
 import assert from 'node:assert/strict'
-import { after, test } from 'node:test'
-import { resolve } from 'node:path'
-import { createServer } from 'vite'
+import { test } from 'node:test'
+import { loadApp } from './support/app.mjs'
 
-const server = await createServer({
-  configFile: false,
-  server: { middlewareMode: true },
-  resolve: { alias: { '@': resolve('src/renderer/src'), '@shared': resolve('src/shared') } }
-})
-after(() => server.close())
-const { chartData } = await server.ssrLoadModule('/src/renderer/src/lib/charts.ts')
-const { applyFilters } = await server.ssrLoadModule('/src/renderer/src/lib/derive.ts')
-const { deleteField, duplicateChart } = await server.ssrLoadModule('/src/renderer/src/lib/ops.ts')
-const { migrateProject } = await server.ssrLoadModule('/src/shared/migrate.ts')
+const [{ chartData }, { applyFilters }, { deleteField, duplicateChart }, { migrateProject }] =
+  await loadApp(
+    '/src/renderer/src/lib/charts.ts',
+    '/src/renderer/src/lib/derive.ts',
+    '/src/renderer/src/lib/ops.ts',
+    '/src/shared/migrate.ts'
+  )
 const fields = [
   { id: 'name', name: 'Name', type: 'text' },
   { id: 'value', name: 'Value', type: 'number' },

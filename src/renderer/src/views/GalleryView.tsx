@@ -1,15 +1,10 @@
-import { useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { Image as ImageIcon, Plus } from 'lucide-react'
 import type { Field, ImageAspectRatio, Table, RecordRow, View } from '@shared/types'
 import { Button } from '@/components/ui/button'
 import { FieldDialog } from '@/components/FieldDialog'
 import { ValueDisplay } from '@/components/ValueDisplay'
-import {
-  getFindCellState,
-  useViewFind,
-  ViewFindControl,
-  type ViewFindController
-} from '@/components/ViewFind'
+import { getFindCardState, useViewFind, ViewFindControl } from '@/components/ViewFind'
 import { FieldsPopover } from '@/components/toolbar/FieldsPopover'
 import { FilterPopover } from '@/components/toolbar/FilterPopover'
 import { ImageFieldSelect } from '@/components/toolbar/ImageFieldSelect'
@@ -27,6 +22,7 @@ import { imageAspectRatioInfo } from '@/lib/imageAspect'
 import { useProjectTables } from '@/lib/relations'
 import * as ops from '@/lib/ops'
 import type { TableUpdater } from '@/lib/queries'
+import { useGradualList } from '@/lib/useGradualList'
 import { cn } from '@/lib/utils'
 
 type GalleryViewType = Extract<View, { type: 'gallery' }>
@@ -58,17 +54,37 @@ export function GalleryView({
     )
   }
 
-  const cardFields = table.fields.filter(
-    (f) => !config.hiddenFieldIds.includes(f.id) && f.id !== coverField?.id
+  // Tied to the data and the view's configuration, as in TableView, so that
+  // opening a record or typing in find doesn't filter and sort all over again
+  // — and so the cards get the same props, and don't render again either.
+  const coverFieldId = coverField?.id
+  const cardFields = useMemo(
+    () =>
+      table.fields.filter((f) => !config.hiddenFieldIds.includes(f.id) && f.id !== coverFieldId),
+    [table.fields, config.hiddenFieldIds, coverFieldId]
   )
-
-  const derived = applySorts(
-    applyFilters(table.records, config.filters, table.fields, config.filterMatch),
-    config.sorts,
-    table.fields,
-    tables
+  const derived = useMemo(
+    () =>
+      applySorts(
+        applyFilters(table.records, config.filters, table.fields, config.filterMatch),
+        config.sorts,
+        table.fields,
+        tables
+      ),
+    [table.records, table.fields, config.filters, config.filterMatch, config.sorts, tables]
   )
   const find = useViewFind(derived, cardFields, tables)
+  const activeRecordId = find.matches[find.currentIndex]?.recordId
+  const activeIndex = useMemo(
+    () => (activeRecordId ? derived.findIndex((record) => record.id === activeRecordId) : -1),
+    [derived, activeRecordId]
+  )
+  const { count, sentinelRef } = useGradualList(derived.length, activeIndex)
+
+  // If the title field is the same field used as the cover image, showing its
+  // raw value (e.g. an app-image:// URL) as text would be redundant with the
+  // image itself, so treat it as if there's no title to show.
+  const titleField = table.fields[0]?.id === coverFieldId ? undefined : table.fields[0]
 
   return (
     <div className="flex h-full flex-col">
@@ -117,18 +133,26 @@ export function GalleryView({
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <div className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-4">
-          {derived.map((record) => (
-            <GalleryCard
-              key={record.id}
-              record={record}
-              coverField={coverField}
-              aspectRatio={config.imageAspectRatio}
-              cardFields={cardFields}
-              titleField={table.fields[0]}
-              find={find}
-              onClick={() => onOpenRecord(record.id)}
-            />
-          ))}
+          {derived.slice(0, count).map((record) => {
+            const found = getFindCardState(find, record.id, cardFields)
+            return (
+              <GalleryCard
+                key={record.id}
+                record={record}
+                coverField={coverField}
+                aspectRatio={config.imageAspectRatio}
+                cardFields={cardFields}
+                titleField={titleField}
+                title={
+                  titleField ? displayValue(titleField, cellValue(titleField, record), tables) : ''
+                }
+                matched={found.matched}
+                active={found.active}
+                onOpen={onOpenRecord}
+              />
+            )
+          })}
+          {count < derived.length && <div ref={sentinelRef} className="col-span-full h-px" />}
           <button
             className={cn(
               'flex flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed text-sm text-muted-foreground transition-colors hover:border-muted-foreground hover:text-foreground',
@@ -166,49 +190,41 @@ export function GalleryView({
   )
 }
 
-function GalleryCard({
+const GalleryCard = memo(function GalleryCard({
   record,
   coverField,
   aspectRatio,
   cardFields,
   titleField,
-  find,
-  onClick
+  title,
+  matched,
+  active,
+  onOpen
 }: {
   record: RecordRow
   coverField?: Field
   aspectRatio?: ImageAspectRatio
   cardFields: Field[]
   titleField?: Field
-  find: ViewFindController
-  onClick: () => void
+  title: string
+  /** Whether find matches something on the card, and whether it's on it now. */
+  matched: boolean
+  active: boolean
+  onOpen: (recordId: string) => void
 }): React.JSX.Element {
   // A video field covers a card with the still captured from it, so what's
   // drawn here is an image url either way — or nothing, for a video whose
   // cover hasn't been captured.
   const coverUrl = coverField ? coverImageUrl(coverField, record.values[coverField.id]) : undefined
   const CoverPlaceholderIcon = coverField ? fieldTypeInfo(coverField.type).icon : ImageIcon
-  const tables = useProjectTables()
-  // If the title field is the same field used as the cover image, showing its
-  // raw value (e.g. an app-image:// URL) as text would be redundant with the
-  // image itself, so treat it as if there's no title to show.
-  const showTitle = titleField !== undefined && titleField.id !== coverField?.id
-  const title = showTitle ? displayValue(titleField, cellValue(titleField, record), tables) : ''
   const detailFields = cardFields.filter(
     (f) => f.id !== titleField?.id && !isEmptyValue(f, cellValue(f, record))
   )
-  const hasContent = showTitle || detailFields.length > 0
-  const findStates = [...(showTitle && titleField ? [titleField] : []), ...detailFields].map(
-    (field) => getFindCellState(find, record.id, field.id)
-  )
-  const cardFindState = {
-    matched: findStates.some((state) => state.matched),
-    active: findStates.some((state) => state.active)
-  }
+  const hasContent = titleField !== undefined || detailFields.length > 0
 
   return (
     <div
-      data-find-active={cardFindState.active ? 'true' : undefined}
+      data-find-active={active ? 'true' : undefined}
       className={cn(
         'overflow-hidden rounded-lg border bg-card shadow-xs transition-shadow hover:shadow-md',
         // Cards otherwise stretch to their grid row, which is as tall as the
@@ -216,10 +232,10 @@ function GalleryCard({
         // absorb that, so it would end in a strip of blank card — let it stop
         // at the cover instead.
         coverField && !hasContent && 'self-start',
-        cardFindState.matched && 'ring-4 ring-find-match',
-        cardFindState.active && 'ring-find-highlight'
+        matched && 'ring-4 ring-find-match',
+        active && 'ring-find-highlight'
       )}
-      onClick={onClick}
+      onClick={() => onOpen(record.id)}
     >
       {coverField && (
         <div
@@ -229,7 +245,7 @@ function GalleryCard({
           )}
         >
           {coverUrl ? (
-            <img src={coverUrl} alt="" className="h-full w-full object-cover" />
+            <img src={coverUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
           ) : (
             <CoverPlaceholderIcon className="size-6 text-muted-foreground/40" />
           )}
@@ -258,4 +274,4 @@ function GalleryCard({
       )}
     </div>
   )
-}
+})

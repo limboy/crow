@@ -51,7 +51,7 @@ export function AttachmentEditor({
                 // against the file's own contents.
                 onClick={(e) => {
                   e.stopPropagation()
-                  void window.api.openAttachment(file.url)
+                  void window.api.openAttachment(file.url, file.name)
                 }}
                 title={file.name}
                 className="min-w-0 flex-1 truncate text-left hover:underline"

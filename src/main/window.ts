@@ -1,6 +1,7 @@
 import { app, BrowserWindow, shell } from 'electron'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
+import { isSafeLink } from './links'
 
 const iconPath = join(__dirname, '../../build/icon.png')
 
@@ -27,7 +28,7 @@ export function createWindow(route = '/'): BrowserWindow {
     icon: iconPath,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: true
     }
   })
 
@@ -37,7 +38,7 @@ export function createWindow(route = '/'): BrowserWindow {
   win.on('page-title-updated', (e) => e.preventDefault())
 
   win.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url)
+    if (isSafeLink(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
 
@@ -53,7 +54,7 @@ export function createWindow(route = '/'): BrowserWindow {
   win.webContents.on('will-navigate', (e, url) => {
     if (url.startsWith(appUrl)) return
     e.preventDefault()
-    if (url.startsWith('http://') || url.startsWith('https://')) shell.openExternal(url)
+    if (isSafeLink(url)) void shell.openExternal(url)
   })
 
   win.loadURL(`${appUrl}#${route}`)

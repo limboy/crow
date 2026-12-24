@@ -17,12 +17,12 @@ const api: Api = {
   revealDocument: (path: string) => ipcRenderer.invoke('documents:reveal', path),
   getProject: (id: string) => ipcRenderer.invoke('projects:get', id),
   saveProject: (project: Project) => ipcRenderer.invoke('projects:save', project),
-  onFlushRequest: (callback: () => Promise<void>) => {
+  onFlushRequest: (callback: () => Promise<string | null>) => {
     const listener = (_e: unknown, token: number): void => {
       // Answered whatever happens, so the main process never waits out its timeout.
       void callback()
-        .catch(() => {})
-        .finally(() => ipcRenderer.send('document:flushed', token))
+        .catch((err) => (err instanceof Error ? err.message : String(err)))
+        .then((error) => ipcRenderer.send('document:flushed', token, error))
     }
     ipcRenderer.on('document:flush', listener)
     return () => {
@@ -56,7 +56,8 @@ const api: Api = {
     ipcRenderer.invoke('video:importData', projectId, name, data),
   importAttachmentData: (projectId: string, name: string, data: ArrayBuffer) =>
     ipcRenderer.invoke('attachments:importData', projectId, name, data),
-  openAttachment: (url: string) => ipcRenderer.invoke('attachments:open', url),
+  openAttachment: (url: string, name?: string) =>
+    ipcRenderer.invoke('attachments:open', url, name),
   openVideo: (url: string) => ipcRenderer.invoke('video:open', url),
   saveAttachmentAs: (url: string, name: string) =>
     ipcRenderer.invoke('attachments:saveAs', url, name),

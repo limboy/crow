@@ -1,9 +1,9 @@
-import {
-  type Field,
-  type Project,
-  type RecordRow,
-  type Table,
-  type View
+import type {
+  Field,
+  Project,
+  RecordRow,
+  Table,
+  View
 } from './types'
 
 const uuid = (): string => crypto.randomUUID()

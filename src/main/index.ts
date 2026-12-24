@@ -97,8 +97,9 @@ if (!app.requestSingleInstanceLock()) {
     e.preventDefault()
     if (quitting) return
     quitting = true
-    void settleAll().then(() => {
+    void settleAll().then((settled) => {
       quitting = false
+      if (!settled) return // a document couldn't be saved, and was kept open
       quitReady = true
       app.quit()
     })

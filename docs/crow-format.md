@@ -407,7 +407,12 @@ copies of one document, say). Then the copy gets a fresh id, and every
 and saved. External `http(s)` urls are left alone.
 
 While a document is open, the app watches its `data.json`: if something else
-replaces it — the CLI, say — the window reloads it.
+replaces it — the CLI, say — the window picks the change up, merged with any
+edit it hasn't saved yet. Tables, fields, records and views are matched by
+`id`, so keep the ids of whatever you didn't mean to replace. If you can only
+read the file, change it and write it back, do so quickly and replace it whole
+(write beside it, then rename over it): the app and the CLI check that nothing
+changed in between before they write, holding `data.json.lock` for that moment.
 
 Because of the id rule, the id you use while generating is arbitrary — it just
 has to be internally consistent with your media urls.

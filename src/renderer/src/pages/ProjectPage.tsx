@@ -10,6 +10,7 @@ import {
   Redo2,
   SquareKanban,
   Table2,
+  TriangleAlert,
   Undo2,
   type LucideIcon
 } from 'lucide-react'
@@ -31,6 +32,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
+import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { PageHeader } from '@/components/PageHeader'
 import { ProjectCommandPalette } from '@/components/ProjectSearchDialogs'
 import { RecordSheet } from '@/components/RecordSheet'
@@ -45,16 +47,17 @@ import { csvRows, tableFromCsv } from '@/lib/csvTable'
 import { applyFilters, applySorts } from '@/lib/derive'
 import { ProjectTablesContext, useProjectTables } from '@/lib/relations'
 import {
-  renameCachedProject,
   useAmendProject,
   useProject,
   useProjectHistory,
+  useSaveError,
   useUpdateProject,
   useUpdateTable,
   type ProjectHistory,
   type ProjectUpdater,
   type TableUpdater
 } from '@/lib/queries'
+import { renameCachedProject, retrySave } from '@/lib/saving'
 import { isMac } from '@/lib/format'
 import { useVideoPosterBackfill } from '@/lib/videoPoster'
 import { cn, isTextEntry } from '@/lib/utils'
@@ -87,7 +90,7 @@ export interface ViewProps {
 export default function ProjectPage(): React.JSX.Element {
   const { id = '' } = useParams()
   const queryClient = useQueryClient()
-  const { data: project, isLoading, isError } = useProject(id)
+  const { data: project, isLoading } = useProject(id)
   const updateProject = useUpdateProject(id)
   const history = useProjectHistory(id)
   useUndoRedoShortcuts(history)
@@ -124,7 +127,7 @@ export default function ProjectPage(): React.JSX.Element {
   }
 
   if (isLoading) return <div className="h-full" />
-  if (!project || isError) {
+  if (!project) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3">
         <p className="text-sm text-muted-foreground">This document couldn't be read.</p>
@@ -152,6 +155,8 @@ export default function ProjectPage(): React.JSX.Element {
           <Separator orientation="vertical" className="mx-1 !h-4" />
         </PageHeader>
 
+        <SaveErrorBanner projectId={id} />
+
         {activeTable && (
           <ViewTabs
             table={activeTable}
@@ -162,48 +167,50 @@ export default function ProjectPage(): React.JSX.Element {
         )}
 
         <div className="min-h-0 flex-1">
-          {activeTable && activeView?.type === 'table' && (
-            <TableView
-              projectId={project.id}
-              table={activeTable}
-              view={activeView}
-              update={update}
-              onOpenRecord={setOpenRecordId}
-            />
-          )}
-          {activeTable && activeView?.type === 'kanban' && (
-            <KanbanView
-              table={activeTable}
-              view={activeView}
-              update={update}
-              onOpenRecord={setOpenRecordId}
-            />
-          )}
-          {activeTable && activeView?.type === 'gallery' && (
-            <GalleryView
-              table={activeTable}
-              view={activeView}
-              update={update}
-              onOpenRecord={setOpenRecordId}
-            />
-          )}
-          {activeTable && activeView?.type === 'calendar' && (
-            <CalendarView
-              table={activeTable}
-              view={activeView}
-              update={update}
-              onOpenRecord={setOpenRecordId}
-            />
-          )}
-          {activeTable && activeView?.type === 'dashboard' && (
-            <DashboardView
-              key={activeView.id}
-              table={activeTable}
-              view={activeView}
-              update={update}
-              onOpenRecord={setOpenRecordId}
-            />
-          )}
+          <ErrorBoundary key={activeView?.id} message="This view couldn’t be shown.">
+            {activeTable && activeView?.type === 'table' && (
+              <TableView
+                projectId={project.id}
+                table={activeTable}
+                view={activeView}
+                update={update}
+                onOpenRecord={setOpenRecordId}
+              />
+            )}
+            {activeTable && activeView?.type === 'kanban' && (
+              <KanbanView
+                table={activeTable}
+                view={activeView}
+                update={update}
+                onOpenRecord={setOpenRecordId}
+              />
+            )}
+            {activeTable && activeView?.type === 'gallery' && (
+              <GalleryView
+                table={activeTable}
+                view={activeView}
+                update={update}
+                onOpenRecord={setOpenRecordId}
+              />
+            )}
+            {activeTable && activeView?.type === 'calendar' && (
+              <CalendarView
+                table={activeTable}
+                view={activeView}
+                update={update}
+                onOpenRecord={setOpenRecordId}
+              />
+            )}
+            {activeTable && activeView?.type === 'dashboard' && (
+              <DashboardView
+                key={activeView.id}
+                table={activeTable}
+                view={activeView}
+                update={update}
+                onOpenRecord={setOpenRecordId}
+              />
+            )}
+          </ErrorBoundary>
         </div>
 
         {activeTable && (
@@ -228,6 +235,27 @@ export default function ProjectPage(): React.JSX.Element {
         />
       </div>
     </ProjectTablesContext.Provider>
+  )
+}
+
+/** Shown for as long as edits can't be written to the document. They're kept
+ *  and retried in the background, but nobody should find that out on closing. */
+function SaveErrorBanner({ projectId }: { projectId: string }): React.JSX.Element | null {
+  const error = useSaveError(projectId)
+  if (error === null) return null
+  return (
+    <div
+      role="alert"
+      className="flex shrink-0 items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-[13px]"
+    >
+      <TriangleAlert className="size-4 shrink-0 text-destructive" />
+      <span className="min-w-0 flex-1">
+        <span className="font-medium">Your latest changes aren’t saved.</span> {error}
+      </span>
+      <Button variant="outline" size="sm" className="h-7" onClick={() => retrySave(projectId)}>
+        Try again
+      </Button>
+    </div>
   )
 }
 

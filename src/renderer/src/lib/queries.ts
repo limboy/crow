@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react'
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Project, Table } from '@shared/types'
 import {
   historySnapshot,
@@ -9,16 +9,23 @@ import {
   undoSnapshot
 } from '@/lib/history'
 import { patchTable, touchModifiedRecords } from '@/lib/ops'
+import { commitProject, loadProject, saveError, subscribeToSaveErrors } from '@/lib/saving'
 
 export function useProject(id: string) {
+  const queryClient = useQueryClient()
   return useQuery({
     queryKey: ['project', id],
-    queryFn: () => window.api.getProject(id),
+    queryFn: () => loadProject(queryClient, id),
     staleTime: Infinity,
     // A missing project fails deterministically — there's nothing a retry
     // would find that the first read didn't.
     retry: false
   })
+}
+
+/** Why the document can't be saved at the moment, or null while it can. */
+export function useSaveError(id: string): string | null {
+  return useSyncExternalStore(subscribeToSaveErrors, () => saveError(id))
 }
 
 export interface EditOptions {
@@ -32,53 +39,6 @@ export type ProjectUpdater = (
   updater: (project: Project) => Project,
   options?: EditOptions
 ) => void
-
-const saveTimers = new Map<string, ReturnType<typeof setTimeout>>()
-const inflightSaves = new Set<Promise<void>>()
-
-function persist(queryClient: QueryClient, id: string): void {
-  const latest = queryClient.getQueryData<Project>(['project', id])
-  if (!latest) return
-  const save = window.api.saveProject(latest).finally(() => inflightSaves.delete(save))
-  inflightSaves.add(save)
-}
-
-/** Publishes a new version of the project: cached immediately (so the UI is
- *  instant), then persisted whole with a short debounce so rapid edits like
- *  typing in a cell collapse into one disk write. */
-function commitProject(queryClient: QueryClient, id: string, project: Project): void {
-  queryClient.setQueryData(['project', id], project)
-
-  const pending = saveTimers.get(id)
-  if (pending) clearTimeout(pending)
-  saveTimers.set(
-    id,
-    setTimeout(() => {
-      saveTimers.delete(id)
-      persist(queryClient, id)
-    }, 300)
-  )
-}
-
-/** Sends every save still waiting out its debounce, and resolves once they —
- *  and any already on their way — have landed. The main process asks for this
- *  before a window closes, the app quits, or Save is pressed. */
-export async function flushPendingSaves(queryClient: QueryClient): Promise<void> {
-  for (const [id, timer] of saveTimers) {
-    clearTimeout(timer)
-    saveTimers.delete(id)
-    persist(queryClient, id)
-  }
-  await Promise.allSettled([...inflightSaves])
-}
-
-/** Applies the document's new name (after Save As) to the cached project —
- *  not as an edit: it isn't undoable, and the file already has it. */
-export function renameCachedProject(queryClient: QueryClient, id: string, name: string): void {
-  queryClient.setQueryData<Project>(['project', id], (project) =>
-    project ? { ...project, name } : project
-  )
-}
 
 /**
  * Applies an update to the cached project and records the pre-edit state so

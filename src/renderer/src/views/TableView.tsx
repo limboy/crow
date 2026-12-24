@@ -1,13 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, Plus, Trash2 } from 'lucide-react'
-import type {
-  AudioRepeatMode,
-  AudioShuffleMode,
-  Field,
-  Table,
-  RecordRow,
-  View
-} from '@shared/types'
+import { Plus, Trash2 } from 'lucide-react'
+import type { Field, Table, RecordRow, View } from '@shared/types'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -20,58 +13,29 @@ import {
   AlertDialogHeader,
   AlertDialogTitle
 } from '@/components/ui/alert-dialog'
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger
-} from '@/components/ui/dropdown-menu'
-import { Popover, PopoverContent } from '@/components/ui/popover'
 import { ChoiceBadge } from '@/components/ChoiceBadge'
-import type { AudioPlayback } from '@/components/AudioPlayer'
-import { RatingStars } from '@/components/RatingStars'
-import { ValueDisplay } from '@/components/ValueDisplay'
 import { FieldDialog } from '@/components/FieldDialog'
 import { SummaryBar } from '@/components/SummaryBar'
-import {
-  getFindCellState,
-  useViewFind,
-  ViewFindControl,
-  type ViewFindController
-} from '@/components/ViewFind'
-import { AttachmentEditor } from '@/components/editors/AttachmentEditor'
-import { AudioEditor } from '@/components/editors/AudioEditor'
-import { DateEditor } from '@/components/editors/DateEditor'
-import { ImageEditor } from '@/components/editors/ImageEditor'
-import { RelationEditor } from '@/components/editors/RelationEditor'
-import { SelectEditor } from '@/components/editors/SelectEditor'
-import { VideoEditor } from '@/components/editors/VideoEditor'
+import { useViewFind, ViewFindControl } from '@/components/ViewFind'
 import { FieldsPopover } from '@/components/toolbar/FieldsPopover'
 import { FilterPopover } from '@/components/toolbar/FilterPopover'
 import { SortPopover } from '@/components/toolbar/SortPopover'
 import { GroupSelect } from '@/components/toolbar/GroupSelect'
 import { RowHeightSelect } from '@/components/toolbar/RowHeightSelect'
 import { applyFilters, applySorts, groupRecords, type RecordGroup } from '@/lib/derive'
-import { cellValue, fieldTypeInfo, isComputedField, isEmptyValue } from '@/lib/fields'
+import { isEmptyValue } from '@/lib/fields'
 import * as ops from '@/lib/ops'
 import { useProjectTables } from '@/lib/relations'
 import type { TableUpdater } from '@/lib/queries'
-import { rowHeightInfo, type RowHeightInfo } from '@/lib/rowHeight'
+import { rowHeightInfo } from '@/lib/rowHeight'
 import { updateRowSelection } from '@/lib/rowSelection'
-import { useAttachmentDrop, useFileDrop } from '@/lib/useFileDrop'
 import { useGridClipboard } from '@/lib/useGridClipboard'
 import { cn } from '@/lib/utils'
+import { ColumnHeader } from './table/ColumnHeader'
+import { TableCell, type CellMove } from './table/TableCell'
 
 type TableViewType = Extract<View, { type: 'table' }>
 type CellAddress = { recordId: string; fieldId: string }
-type CellMove = 'up' | 'down' | 'left' | 'right' | 'next' | 'previous'
 type EditingCell = CellAddress & { seed?: string }
 
 const DEFAULT_COLUMN_WIDTH = 176
@@ -511,7 +475,7 @@ export function TableView({
     const confirmed = await window.api.showConfirmDialog({
       title: `Delete ${count} record${count === 1 ? '' : 's'}?`,
       message: `Delete ${count} record${count === 1 ? '' : 's'}?`,
-      detail: 'This action cannot be undone.',
+      detail: `You can get ${count === 1 ? 'it' : 'them'} back with Undo until the document is closed.`,
       confirmLabel: 'Delete',
       cancelLabel: 'Cancel',
       destructive: true
@@ -526,7 +490,7 @@ export function TableView({
     const confirmed = await window.api.showConfirmDialog({
       title: 'Delete record?',
       message: 'Delete record?',
-      detail: 'This action cannot be undone.',
+      detail: 'You can get it back with Undo until the document is closed.',
       confirmLabel: 'Delete',
       cancelLabel: 'Cancel',
       destructive: true
@@ -616,6 +580,9 @@ export function TableView({
     window.addEventListener('mousemove', onMove)
     window.addEventListener('mouseup', onUp)
   }
+
+  const moveFieldTo = (field: Field, target?: Field): (() => void) | undefined =>
+    target && (() => update((p) => ops.moveField(p, field.id, target.id)))
 
   const groupableFields = table.fields.filter(
     (f) =>
@@ -808,182 +775,31 @@ export function TableView({
                   </div>
                 )}
               </th>
-              {visibleFields.map((field, columnIndex) => {
-                const info = fieldTypeInfo(field.type)
-                const width = columnWidth(field.id)
-                return (
-                  <th
-                    key={field.id}
-                    style={{ width, minWidth: width, maxWidth: width }}
-                    className="relative h-8 border-b border-r p-0 text-left font-normal"
-                  >
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        render={
-                          <button className="flex h-full w-full items-center gap-1.5 px-2 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
-                            <info.icon className="size-3.5 shrink-0" />
-                            <span className="truncate">{field.name}</span>
-                            <ChevronDown className="ml-auto size-3 shrink-0 opacity-50" />
-                          </button>
-                        }
-                      />
-                      <DropdownMenuContent align="start" className="w-auto min-w-36">
-                        <DropdownMenuItem onClick={() => setFieldDialog({ field })}>
-                          Edit field
-                        </DropdownMenuItem>
-                        {field.type === 'audio' && (
-                          <>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuCheckboxItem
-                              checked={
-                                config.audioPlayback?.[field.id]?.autoPlayNext ?? true
-                              }
-                              onCheckedChange={(checked) =>
-                                patchConfig({
-                                  audioPlayback: {
-                                    ...config.audioPlayback,
-                                    [field.id]: {
-                                      autoPlayNext: checked === true,
-                                      repeatMode:
-                                        config.audioPlayback?.[field.id]?.repeatMode ?? 'off',
-                                      shuffleMode:
-                                        config.audioPlayback?.[field.id]?.shuffleMode ?? 'off'
-                                    }
-                                  }
-                                })
-                              }
-                            >
-                              Auto-play next
-                            </DropdownMenuCheckboxItem>
-                            {(config.audioPlayback?.[field.id]?.autoPlayNext ?? true) && (
-                              <>
-                                <DropdownMenuSub>
-                                  <DropdownMenuSubTrigger>Repeat mode</DropdownMenuSubTrigger>
-                                  <DropdownMenuSubContent>
-                                    <DropdownMenuRadioGroup
-                                      value={
-                                        config.audioPlayback?.[field.id]?.repeatMode ?? 'off'
-                                      }
-                                      onValueChange={(next) =>
-                                        patchConfig({
-                                          audioPlayback: {
-                                            ...config.audioPlayback,
-                                            [field.id]: {
-                                              autoPlayNext: true,
-                                              repeatMode: next as AudioRepeatMode,
-                                              shuffleMode:
-                                                config.audioPlayback?.[field.id]?.shuffleMode ??
-                                                'off'
-                                            }
-                                          }
-                                        })
-                                      }
-                                    >
-                                      <DropdownMenuRadioItem value="off">Off</DropdownMenuRadioItem>
-                                      <DropdownMenuRadioItem value="one">One</DropdownMenuRadioItem>
-                                      <DropdownMenuRadioItem value="all">All</DropdownMenuRadioItem>
-                                    </DropdownMenuRadioGroup>
-                                  </DropdownMenuSubContent>
-                                </DropdownMenuSub>
-                                <DropdownMenuSub>
-                                  <DropdownMenuSubTrigger>Shuffle mode</DropdownMenuSubTrigger>
-                                  <DropdownMenuSubContent>
-                                    <DropdownMenuRadioGroup
-                                      value={
-                                        config.audioPlayback?.[field.id]?.shuffleMode ?? 'off'
-                                      }
-                                      onValueChange={(next) =>
-                                        patchConfig({
-                                          audioPlayback: {
-                                            ...config.audioPlayback,
-                                            [field.id]: {
-                                              autoPlayNext: true,
-                                              repeatMode:
-                                                config.audioPlayback?.[field.id]?.repeatMode ??
-                                                'off',
-                                              shuffleMode: next as AudioShuffleMode
-                                            }
-                                          }
-                                        })
-                                      }
-                                    >
-                                      <DropdownMenuRadioItem value="off">Off</DropdownMenuRadioItem>
-                                      <DropdownMenuRadioItem value="on">On</DropdownMenuRadioItem>
-                                    </DropdownMenuRadioGroup>
-                                  </DropdownMenuSubContent>
-                                </DropdownMenuSub>
-                              </>
-                            )}
-                          </>
-                        )}
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          onClick={() => {
-                            const index = table.fields.findIndex((f) => f.id === field.id)
-                            setFieldDialog({ insertIndex: index })
-                          }}
-                        >
-                          Insert left
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => {
-                            const index = table.fields.findIndex((f) => f.id === field.id)
-                            setFieldDialog({ insertIndex: index + 1 })
-                          }}
-                        >
-                          Insert right
-                        </DropdownMenuItem>
-                        {visibleFields.length > 1 && (
-                          <>
-                            <DropdownMenuSeparator />
-                            {/* Moves the field past its visible neighbour, so a
-                                hidden column in between doesn't swallow the move. */}
-                            <DropdownMenuItem
-                              disabled={columnIndex === 0}
-                              onClick={() =>
-                                update((p) =>
-                                  ops.moveField(p, field.id, visibleFields[columnIndex - 1].id)
-                                )
-                              }
-                            >
-                              Move left
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              disabled={columnIndex === visibleFields.length - 1}
-                              onClick={() =>
-                                update((p) =>
-                                  ops.moveField(p, field.id, visibleFields[columnIndex + 1].id)
-                                )
-                              }
-                            >
-                              Move right
-                            </DropdownMenuItem>
-                          </>
-                        )}
-                        {table.fields.length > 1 && (
-                          <>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              variant="destructive"
-                              onClick={() => setDeleteFieldTarget(field)}
-                            >
-                              Delete field
-                            </DropdownMenuItem>
-                          </>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                    <div
-                      role="separator"
-                      aria-orientation="vertical"
-                      onMouseDown={startResize(field.id)}
-                      className="group absolute inset-y-0 right-0 w-2 -mr-1 cursor-col-resize touch-none select-none"
-                    >
-                      <div className="mx-auto h-full w-0.5 bg-transparent group-hover:bg-ring/50 group-active:bg-ring" />
-                    </div>
-                  </th>
-                )
-              })}
+              {visibleFields.map((field, columnIndex) => (
+                <ColumnHeader
+                  key={field.id}
+                  field={field}
+                  width={columnWidth(field.id)}
+                  playback={config.audioPlayback?.[field.id]}
+                  onPlaybackChange={(playback) =>
+                    patchConfig({
+                      audioPlayback: { ...config.audioPlayback, [field.id]: playback }
+                    })
+                  }
+                  onEdit={() => setFieldDialog({ field })}
+                  onInsert={(offset) =>
+                    setFieldDialog({
+                      insertIndex: table.fields.findIndex((f) => f.id === field.id) + offset
+                    })
+                  }
+                  // Moves the field past its visible neighbour, so a hidden
+                  // column in between doesn't swallow the move.
+                  onMoveLeft={moveFieldTo(field, visibleFields[columnIndex - 1])}
+                  onMoveRight={moveFieldTo(field, visibleFields[columnIndex + 1])}
+                  onDelete={table.fields.length > 1 ? () => setDeleteFieldTarget(field) : undefined}
+                  onResizeStart={startResize(field.id)}
+                />
+              ))}
               {/* Unconstrained trailing column: absorbs leftover width so the fixed
                   data columns above never get stretched or squeezed to compensate. */}
               <th className="h-8 border-b p-0 text-left">
@@ -1126,367 +942,5 @@ function GroupHeadingRow({
         </span>
       </td>
     </tr>
-  )
-}
-
-function TableCell({
-  projectId,
-  field,
-  record,
-  update,
-  heightInfo,
-  width,
-  audioPlayback,
-  selected,
-  editing,
-  editSeed,
-  find,
-  onSelect,
-  onEdit,
-  onCommit,
-  onCancel
-}: {
-  projectId: string
-  field: Field
-  record: RecordRow
-  update: TableUpdater
-  heightInfo: RowHeightInfo
-  width: number
-  audioPlayback?: AudioPlayback
-  selected: boolean
-  editing: boolean
-  editSeed?: string
-  find: ViewFindController
-  onSelect: () => void
-  onEdit: (seed?: string) => void
-  onCommit: (move?: CellMove) => void
-  onCancel: () => void
-}): React.JSX.Element {
-  const value = cellValue(field, record)
-  const findState = getFindCellState(find, record.id, field.id)
-  const cellRef = useRef<HTMLTableCellElement>(null)
-  const setValue = (next: unknown): void =>
-    update((p) => ops.setRecordValue(p, record.id, field.id, next))
-
-  useEffect(() => {
-    if (!selected || editing) return
-    const control = cellRef.current?.querySelector<HTMLElement>('[data-grid-cell-control]')
-    control?.focus({ preventScroll: true })
-    cellRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [editing, selected])
-
-  return (
-    <td
-      ref={cellRef}
-      style={{ width, minWidth: width, maxWidth: width }}
-      data-find-active={findState.active ? 'true' : undefined}
-      className={cn(
-        heightInfo.rowClass,
-        'relative border-b border-r p-0',
-        findState.matched && 'bg-find-match-background',
-        findState.active && 'ring-4 ring-inset ring-find-highlight'
-      )}
-    >
-      {/* Out of flow, so no cell's content can push its row past `rowClass`.
-          The window is laid out from that height without measuring a row, so
-          one that grows puts every offset below it out by the difference —
-          which the browser's scroll anchoring then fights, and the rows over
-          the seam flicker for as long as you sit there. */}
-      <div className="absolute inset-0 overflow-hidden">
-        <CellContent
-          projectId={projectId}
-          field={field}
-          value={value}
-          onChange={setValue}
-          lineClamp={heightInfo.lineClamp}
-          audioPlayback={audioPlayback}
-          selected={selected}
-          editing={editing}
-          editSeed={editSeed}
-          onSelect={onSelect}
-          onEdit={onEdit}
-          onCommit={onCommit}
-          onCancel={onCancel}
-        />
-      </div>
-    </td>
-  )
-}
-
-function CellContent({
-  projectId,
-  field,
-  value,
-  onChange,
-  lineClamp,
-  audioPlayback,
-  selected,
-  editing,
-  editSeed,
-  onSelect,
-  onEdit,
-  onCommit,
-  onCancel
-}: {
-  projectId: string
-  field: Field
-  value: unknown
-  onChange: (value: unknown) => void
-  lineClamp: number
-  audioPlayback?: AudioPlayback
-  selected: boolean
-  editing: boolean
-  editSeed?: string
-  onSelect: () => void
-  onEdit: (seed?: string) => void
-  onCommit: (move?: CellMove) => void
-  onCancel: () => void
-}): React.JSX.Element {
-  const [draft, setDraft] = useState('')
-  const wrap = lineClamp > 1
-  // Created/modified stamps come from the record, so their cells only display.
-  const readOnly = isComputedField(field.type)
-  const hasMultipleRelationRecords =
-    field.type === 'relation' && Array.isArray(value) && value.length > 1
-  const anchorRef = useRef<HTMLDivElement>(null)
-  const editFinishedRef = useRef(false)
-  const isFileField =
-    field.type === 'image' ||
-    field.type === 'audio' ||
-    field.type === 'video' ||
-    field.type === 'attachment'
-  const fileDrop = useFileDrop(
-    field.type === 'audio' || field.type === 'video' ? field.type : 'image',
-    projectId,
-    onChange
-  )
-  const attachmentDrop = useAttachmentDrop(projectId, value, onChange)
-  const activeFileDrop = field.type === 'attachment' ? attachmentDrop : fileDrop
-
-  useEffect(() => {
-    if (!editing || !['text', 'number', 'url'].includes(field.type)) return
-    editFinishedRef.current = false
-    setDraft(
-      editSeed ??
-        (typeof value === 'string' ? value : typeof value === 'number' ? String(value) : '')
-    )
-  }, [editSeed, editing, field.type, value])
-
-  if (field.type === 'checkbox') {
-    return (
-      <div
-        className={cn(
-          'flex h-full px-2',
-          wrap ? 'items-start pt-1.5' : 'items-center',
-          selected && 'ring-2 ring-inset ring-ring'
-        )}
-      >
-        <Checkbox
-          data-grid-cell-control
-          tabIndex={selected ? 0 : -1}
-          checked={value === true}
-          onClick={onSelect}
-          onCheckedChange={(checked) => onChange(checked === true)}
-        />
-      </div>
-    )
-  }
-
-  if (field.type === 'rating') {
-    return (
-      <div
-        data-grid-cell-control
-        role="button"
-        tabIndex={selected ? 0 : -1}
-        className={cn('flex h-full items-center px-2', selected && 'ring-2 ring-inset ring-ring')}
-        onClick={onSelect}
-      >
-        <RatingStars value={typeof value === 'number' ? value : 0} onChange={onChange} />
-      </div>
-    )
-  }
-
-  // Popover-based editors: anchored to the cell, opened by clicking it.
-  if (
-    field.type === 'select' ||
-    field.type === 'multiSelect' ||
-    field.type === 'date' ||
-    field.type === 'image' ||
-    field.type === 'audio' ||
-    field.type === 'video' ||
-    field.type === 'attachment' ||
-    field.type === 'relation'
-  ) {
-    return (
-      <Popover open={editing} onOpenChange={(open) => (open ? onEdit() : onCancel())}>
-        <div
-          ref={anchorRef}
-          data-grid-cell-control
-          role="button"
-          tabIndex={selected ? 0 : -1}
-          className={cn(
-            'flex h-full w-full cursor-default overflow-hidden px-2 text-left',
-            wrap ? 'flex-wrap content-start items-start gap-1 py-1.5' : 'items-center',
-            !wrap && hasMultipleRelationRecords && 'py-1.5',
-            // Linked records stack one per line, and the 4px this gives back is
-            // the difference between a tall row fitting three of them plus the
-            // "+N more" button and only fitting two.
-            wrap && field.type === 'relation' && 'py-1',
-            selected && !editing && 'ring-2 ring-inset ring-ring',
-            isFileField && activeFileDrop.isOver && 'bg-accent ring-2 ring-inset ring-primary',
-            // A dropped file only reaches the cell once it's stored — and a
-            // video not until its cover is captured — so the cell says so
-            // meanwhile rather than looking like the drop was ignored.
-            isFileField && activeFileDrop.busy && 'animate-pulse bg-accent/60'
-          )}
-          onClick={onSelect}
-          onDoubleClick={() => onEdit()}
-          {...(isFileField
-            ? {
-                onDragOver: activeFileDrop.onDragOver,
-                onDragLeave: activeFileDrop.onDragLeave,
-                onDrop: activeFileDrop.onDrop
-              }
-            : undefined)}
-        >
-          <ValueDisplay
-            field={field}
-            value={value}
-            lineClamp={lineClamp}
-            clipped
-            audioPlayback={audioPlayback}
-          />
-        </div>
-        <PopoverContent
-          className={cn(
-            'p-0',
-            field.type === 'image' ||
-            field.type === 'audio' ||
-            field.type === 'video' ||
-            field.type === 'attachment'
-              ? 'w-72 p-3'
-              : field.type === 'date' || field.type === 'relation'
-                ? 'w-64'
-                : 'w-52'
-          )}
-          align="start"
-          sideOffset={-4}
-          anchor={anchorRef}
-        >
-          {field.type === 'date' ? (
-            <DateEditor value={value} onChange={onChange} onDone={() => onCommit()} />
-          ) : field.type === 'image' ? (
-            <ImageEditor projectId={projectId} value={value} onChange={onChange} />
-          ) : field.type === 'audio' ? (
-            <AudioEditor projectId={projectId} value={value} onChange={onChange} />
-          ) : field.type === 'video' ? (
-            <VideoEditor projectId={projectId} value={value} onChange={onChange} />
-          ) : field.type === 'attachment' ? (
-            <AttachmentEditor projectId={projectId} value={value} onChange={onChange} />
-          ) : field.type === 'relation' ? (
-            <RelationEditor
-              field={field}
-              value={value}
-              onChange={onChange}
-              onDone={() => onCommit()}
-            />
-          ) : (
-            <SelectEditor
-              field={field}
-              value={value}
-              multi={field.type === 'multiSelect'}
-              onChange={onChange}
-              onDone={() => onCommit()}
-            />
-          )}
-        </PopoverContent>
-      </Popover>
-    )
-  }
-
-  // Inline text-style editing for text / number / url.
-  if (editing && !readOnly) {
-    const commit = (move?: CellMove): void => {
-      if (editFinishedRef.current) return
-      editFinishedRef.current = true
-      if (field.type === 'number') {
-        const parsed = Number(draft)
-        onChange(draft.trim() === '' || Number.isNaN(parsed) ? undefined : parsed)
-      } else {
-        onChange(draft)
-      }
-      onCommit(move)
-    }
-    const cancel = (): void => {
-      editFinishedRef.current = true
-      onCancel()
-    }
-    if (field.type === 'text' && wrap) {
-      return (
-        <textarea
-          autoFocus
-          className="h-full w-full resize-none bg-background px-2 py-1.5 outline-none ring-1 ring-inset ring-ring"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={() => commit()}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault()
-              commit('down')
-            }
-            if (e.key === 'Tab') {
-              e.preventDefault()
-              commit(e.shiftKey ? 'previous' : 'next')
-            }
-            if (e.key === 'Escape') {
-              e.preventDefault()
-              e.stopPropagation()
-              cancel()
-            }
-          }}
-        />
-      )
-    }
-    return (
-      <input
-        autoFocus
-        type={field.type === 'number' ? 'number' : 'text'}
-        className="h-full w-full bg-background px-2 outline-none ring-2 ring-inset ring-ring"
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => commit()}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault()
-            commit(e.shiftKey ? 'up' : 'down')
-          }
-          if (e.key === 'Tab') {
-            e.preventDefault()
-            commit(e.shiftKey ? 'previous' : 'next')
-          }
-          if (e.key === 'Escape') {
-            e.preventDefault()
-            e.stopPropagation()
-            cancel()
-          }
-        }}
-      />
-    )
-  }
-
-  return (
-    <button
-      data-grid-cell-control
-      tabIndex={selected ? 0 : -1}
-      className={cn(
-        'flex h-full w-full overflow-hidden px-2 text-left',
-        wrap ? 'items-start py-1.5' : 'items-center',
-        selected && 'ring-2 ring-inset ring-ring'
-      )}
-      onClick={onSelect}
-      onDoubleClick={readOnly ? undefined : () => onEdit()}
-    >
-      <ValueDisplay field={field} value={value} lineClamp={lineClamp} />
-    </button>
   )
 }

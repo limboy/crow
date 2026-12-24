@@ -39,8 +39,6 @@ export function ValueDisplay({
   /** Optional table-column playlist behavior; cards and editors remain standalone. */
   audioPlayback?: AudioPlayback
 }): React.JSX.Element | null {
-  // Only relation cells read this, but the hook has to run unconditionally.
-  const tables = useProjectTables()
   if (isEmptyValue(field, value)) return null
 
   // Tailwind needs literal class names to see at build time, so map rather than interpolate.
@@ -62,21 +60,16 @@ export function ValueDisplay({
           ))}
         </span>
       )
-    case 'relation': {
-      const target = relationTable(field, tables)
-      if (!target) return null
+    case 'relation':
       return (
-        <RelationBadges
-          records={linkedRecords(field, value, tables).map((record) => ({
-            id: record.id,
-            label: recordLabel(target, record)
-          }))}
+        <RelationValue
+          field={field}
+          value={value}
           lineClamp={lineClamp}
           clipped={clipped}
           className={className}
         />
       )
-    }
     case 'checkbox':
       return (
         <span
@@ -195,7 +188,7 @@ export function ValueDisplay({
               // against the file's own contents.
               onClick={(e) => {
                 e.stopPropagation()
-                void window.api.openAttachment(file.url)
+                void window.api.openAttachment(file.url, file.name)
               }}
               title={file.name}
               className="inline-flex max-w-full items-center gap-1 truncate rounded-md bg-neutral-100 px-1.5 py-0.5 text-xs font-medium text-neutral-700 hover:underline dark:bg-neutral-800 dark:text-neutral-300"
@@ -207,6 +200,33 @@ export function ValueDisplay({
         </span>
       )
     default:
-      return <span className={cn(wrapClass, className)}>{displayValue(field, value, tables)}</span>
+      return <span className={cn(wrapClass, className)}>{displayValue(field, value)}</span>
   }
+}
+
+/** On its own because it reads the project's tables, which are new after every
+ *  edit: only cells that show links should have to render again for that. */
+function RelationValue({
+  field,
+  value,
+  ...badges
+}: {
+  field: Field
+  value: unknown
+  lineClamp: number
+  clipped: boolean
+  className?: string
+}): React.JSX.Element | null {
+  const tables = useProjectTables()
+  const target = relationTable(field, tables)
+  if (!target) return null
+  return (
+    <RelationBadges
+      records={linkedRecords(field, value, tables).map((record) => ({
+        id: record.id,
+        label: recordLabel(target, record)
+      }))}
+      {...badges}
+    />
+  )
 }

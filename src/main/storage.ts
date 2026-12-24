@@ -1,11 +1,15 @@
 import { promises as fs } from 'fs'
-import { join } from 'path'
+import { basename, dirname, join } from 'path'
+import { randomUUID } from 'crypto'
+import { mergeProjects } from '@shared/merge'
 import { migrateProject } from '@shared/migrate'
 import type { LegacyProject, Project } from '@shared/types'
+import { DATA_FILE, dataVersion, replaceData } from './dataFile'
+import { findMoved, identityOf, isInTrash, sameFolder, type FolderIdentity } from './locate'
+
+export { DATA_FILE }
 
 export const SAFE_ID = /^[a-zA-Z0-9-]+$/
-
-export const DATA_FILE = 'data.json'
 
 /** The media folders inside a document, and the url scheme each one's files
  *  are referenced by from inside the project. */
@@ -26,28 +30,102 @@ export const MEDIA_FOLDERS: Record<string, string> = {
  *
  * Everything reads and writes inside it directly. Media is referenced as
  * `app-image:///<projectId>/<name>` (etc.), so the protocol handlers need to
- * know which directory each open project id lives in; that's this map.
+ * know which directory each open project id lives in; `openProjects` has that.
  */
-const openDirs = new Map<string, string>()
+interface OpenProject {
+  dir: string
+  /** Recognises the directory after it's been renamed or moved. */
+  identity?: FolderIdentity
+  /** The project as this app and the file last agreed on it — what an outside
+   *  change is measured against. */
+  base?: Project
+  /** Which `data.json` that was. Undefined means "not known to match". */
+  version?: string
+  /** Reads and writes of one document run one at a time, in order. */
+  queue: Promise<unknown>
+}
+
+const openProjects = new Map<string, OpenProject>()
+
+let onMoved = (_id: string, _dir: string): void => {}
+/** Registers what to do when an open document turns up somewhere else. */
+export function setMovedListener(listener: (id: string, dir: string) => void): void {
+  onMoved = listener
+}
 
 export function registerProjectDir(id: string, dir: string): void {
-  openDirs.set(id, dir)
+  openProjects.set(id, { dir, identity: identityOf(dir), queue: Promise.resolve() })
+}
+
+/** Points an open document at a copy of itself (Save As). What the window was
+ *  last in step with is kept, so nothing that changed on the way is lost. */
+export function switchProjectDir(id: string, dir: string): void {
+  const open = openProject(id)
+  open.dir = dir
+  open.identity = identityOf(dir)
+  open.version = undefined
 }
 
 export function unregisterProjectDir(id: string): void {
-  openDirs.delete(id)
-  savedMtimes.delete(id)
+  openProjects.delete(id)
 }
 
 export function isProjectOpen(id: string): boolean {
-  return openDirs.has(id)
+  return openProjects.has(id)
 }
 
-/** The directory of an open document. Throws for any id that isn't one, so a
- *  renderer can only ever read or write the documents actually open. */
+/** Throws for any id that isn't open, so a renderer can only ever read or
+ *  write the documents actually open. */
+function openProject(id: string): OpenProject {
+  const open = openProjects.get(id)
+  if (!open) throw new Error(`No open document has id ${id}`)
+  return open
+}
+
+/** The directory of an open document, as last known. */
 export function projectDir(id: string): string {
-  const dir = openDirs.get(id)
-  if (!dir) throw new Error(`No open document has id ${id}`)
+  return openProject(id).dir
+}
+
+/** The last version of an open document this app and its file agreed on. */
+export function lastSyncedProject(id: string): Project | undefined {
+  return openProject(id).base
+}
+
+/**
+ * The directory of an open document, looked for if it's no longer where it
+ * was: a document renamed or moved in Finder while open keeps saving into the
+ * same document, rather than failing or starting a second one.
+ */
+export async function locateProject(id: string): Promise<string> {
+  const open = openProject(id)
+  const current = identityOf(open.dir)
+  if (open.identity && sameFolder(current, open.identity)) return open.dir
+
+  const found = open.identity && (await findMoved(open.dir, open.identity))
+  // Something else took its place, and the original was thrown away: that's
+  // the document being replaced, not moved to the Trash.
+  if (found && !(current && isInTrash(found))) {
+    open.dir = found
+    onMoved(id, found)
+    return found
+  }
+  if (current) {
+    open.identity = current
+    return open.dir
+  }
+  throw Object.assign(new Error(`ENOENT: the document is no longer at ${open.dir}`), {
+    code: 'ENOENT'
+  })
+}
+
+/** One of an open document's media folders, created if need be. Never creates
+ *  the document itself: if it has gone missing, this throws. */
+export async function mediaDir(id: string, folder: string): Promise<string> {
+  const dir = join(await locateProject(id), folder)
+  await fs.mkdir(dir).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== 'EEXIST') throw err
+  })
   return dir
 }
 
@@ -69,29 +147,98 @@ export async function readProjectAt(dir: string): Promise<Project> {
   return migrateProject(parsed)
 }
 
-/** Writes `data.json` atomically: beside it first, then renamed over it. */
-export async function writeProjectAt(dir: string, project: Project): Promise<number> {
-  const target = join(dir, DATA_FILE)
-  const tmp = `${target}.tmp`
-  await fs.writeFile(tmp, JSON.stringify(project, null, 2), 'utf-8')
-  await fs.rename(tmp, target)
-  return (await fs.stat(target)).mtimeMs
+/** Writes a project into a document nobody else is using. */
+export async function writeProjectAt(dir: string, project: Project): Promise<void> {
+  await replaceData(dir, project)
 }
 
-// mtime of each open document's data.json as this process last wrote it, so
-// the watcher can tell our own saves from someone else's (e.g. the CLI).
-const savedMtimes = new Map<string, number>()
+/** A folder to build a document in before it takes `path`'s place. */
+export function stagingPath(path: string): string {
+  return join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`)
+}
 
-export function wasSavedByUs(id: string, mtime: number): boolean {
-  return savedMtimes.get(id) === mtime
+/** Puts a finished document at `target`. Anything already there is only
+ *  deleted once the new one is in place, and put back if that fails. */
+export async function moveIntoPlace(staging: string, target: string): Promise<void> {
+  const aside = stagingPath(target)
+  const replacing = await fs.rename(target, aside).then(
+    () => true,
+    (err: NodeJS.ErrnoException) => {
+      if (err.code === 'ENOENT') return false
+      throw err
+    }
+  )
+  try {
+    await fs.rename(staging, target)
+  } catch (err) {
+    if (replacing) await fs.rename(aside, target)
+    throw err
+  }
+  if (replacing) await fs.rm(aside, { recursive: true, force: true })
+}
+
+function enqueue<T>(open: OpenProject, task: () => Promise<T>): Promise<T> {
+  const run = open.queue.then(task)
+  open.queue = run.catch(() => {})
+  return run
 }
 
 export async function getProject(id: string): Promise<Project> {
-  return readProjectAt(projectDir(id))
+  const open = openProject(id)
+  return enqueue(open, async () => {
+    const dir = await locateProject(id)
+    // Read before the contents: if the file is replaced in between, the next
+    // save sees a version it doesn't know and merges, which is harmless.
+    const version = await dataVersion(join(dir, DATA_FILE))
+    const project = await readProjectAt(dir)
+    open.base = project
+    open.version = version ?? undefined
+    return project
+  })
 }
 
-export async function saveProject(project: Project): Promise<void> {
-  savedMtimes.set(project.id, await writeProjectAt(projectDir(project.id), project))
+/** Whether an open document's `data.json` was written by someone else since
+ *  this app last read or wrote it. */
+export async function changedOutside(id: string): Promise<boolean> {
+  const open = openProject(id)
+  return enqueue(open, async () => {
+    const version = await dataVersion(join(open.dir, DATA_FILE))
+    return version !== null && version !== open.version
+  })
+}
+
+const MAX_SAVE_ATTEMPTS = 10
+
+/**
+ * Saves an open document. If its file was changed by someone else in the
+ * meantime, their changes are merged in rather than overwritten, and the
+ * merged project is returned so the window can catch up; null otherwise.
+ */
+export async function saveProject(project: Project): Promise<Project | null> {
+  const open = openProject(project.id)
+  return enqueue(open, async () => {
+    const dir = await locateProject(project.id)
+    const target = join(dir, DATA_FILE)
+    for (let attempt = 0; attempt < MAX_SAVE_ATTEMPTS; attempt++) {
+      const found = await dataVersion(target)
+      let next = project
+      if (found !== null && found !== open.version && open.base) {
+        try {
+          next = mergeProjects(open.base, project, await readProjectAt(dir))
+        } catch {
+          // Someone left it unreadable. The window has a complete copy, so
+          // that wins — but theirs is kept, in case it was worth something.
+          await fs.copyFile(target, join(dir, 'data.unreadable.json')).catch(() => {})
+        }
+      }
+      const version = await replaceData(dir, next, found)
+      if (version === null) continue // changed again while writing
+      open.base = next
+      open.version = version
+      return next === project ? null : next
+    }
+    throw new Error('Something else keeps changing this document.')
+  })
 }
 
 /**
@@ -146,6 +293,7 @@ export async function sweepUnreferencedMedia(dir: string): Promise<void> {
   }
   const referenced = referencedMedia(serialized)
   const cutoff = Date.now() - SWEEP_GRACE_MS
+  await sweepAbandonedWrites(dir, cutoff)
   for (const folder of Object.keys(MEDIA_FOLDERS)) {
     let names: string[]
     try {
@@ -164,5 +312,15 @@ export async function sweepUnreferencedMedia(dir: string): Promise<void> {
         // unreadable or already gone — leave it
       }
     }
+  }
+}
+
+/** Clears what a write that was cut short (a crash, a power cut) left behind. */
+async function sweepAbandonedWrites(dir: string, cutoff: number): Promise<void> {
+  for (const name of await fs.readdir(dir).catch(() => [])) {
+    if (!name.startsWith(`${DATA_FILE}.`) || !name.endsWith('.tmp')) continue
+    const path = join(dir, name)
+    const stat = await fs.stat(path).catch(() => null)
+    if (stat && stat.mtimeMs <= cutoff) await fs.rm(path, { force: true }).catch(() => {})
   }
 }

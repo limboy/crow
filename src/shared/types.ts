@@ -399,13 +399,17 @@ export interface Api {
   revealDocument: (path: string) => Promise<void>
   /** Reads the open document's project (named after its `.crow` file). */
   getProject: (id: string) => Promise<Project>
-  /** Saves the project straight into its `.crow` document. */
-  saveProject: (project: Project) => Promise<void>
+  /** Saves the project straight into its `.crow` document. If the document was
+   *  changed outside the app since, those changes are merged in, and the merged
+   *  project — now what's on disk — comes back; null otherwise. */
+  saveProject: (project: Project) => Promise<Project | null>
   /** Registers the handler the main process calls before a window closes (or
    *  the app quits, or Save is pressed) — it must push any save still being
-   *  debounced. Returns unsubscribe. */
-  onFlushRequest: (callback: () => Promise<void>) => () => void
-  /** Fires with the document's new name after Save As; returns unsubscribe. */
+   *  debounced, and resolve with null, or with why it couldn't. Returns
+   *  unsubscribe. */
+  onFlushRequest: (callback: () => Promise<string | null>) => () => void
+  /** Fires with the document's new name after Save As, or after it's renamed
+   *  outside the app; returns unsubscribe. */
   onDocumentRenamed: (callback: (name: string) => void) => () => void
   /** How many projects an older version of Crow left in its data folder. */
   getLegacyProjectCount: () => Promise<number>
@@ -445,9 +449,10 @@ export interface Api {
   ) => Promise<AttachmentValue | null>
   /** Opens a stored attachment with the OS default app. The renderer must not
    *  link to `app-attachment:` urls directly — a top-level navigation to one
-   *  would run the preload against that file's contents. False if the url
-   *  doesn't name a stored file, or the OS refused to open it. */
-  openAttachment: (url: string) => Promise<boolean>
+   *  would run the preload against that file's contents. Asks first
+   *  if opening it would run it. False if the url doesn't name a stored file,
+   *  the user backed out, or the OS refused to open it. */
+  openAttachment: (url: string, name?: string) => Promise<boolean>
   /** Plays a video in whatever the OS opens that type with — the app never
    *  renders one inline, for the same reason attachments aren't linked to.
    *  External `http(s)` urls are handed to the browser instead. */

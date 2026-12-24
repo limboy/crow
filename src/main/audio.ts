@@ -2,11 +2,11 @@ import { dialog, protocol, type BrowserWindow } from 'electron'
 import { promises as fs } from 'fs'
 import { basename, extname, join } from 'path'
 import { randomUUID } from 'crypto'
-import { projectDir, SAFE_ID } from './storage'
+import { mediaDir, projectDir, SAFE_ID } from './storage'
 import { saveMediaAs } from './saveMedia'
 import { serveRangedFile } from './rangedFile'
 
-export const audioDir = (projectId: string): string => join(projectDir(projectId), 'audio')
+const audioDir = (projectId: string): string => join(projectDir(projectId), 'audio')
 function audioPath(url: string): string | null {
   let parsed: URL
   try {
@@ -27,8 +27,7 @@ function audioPath(url: string): string | null {
 
 
 async function copyIntoAudio(projectId: string, source: string): Promise<string> {
-  const dir = audioDir(projectId)
-  await fs.mkdir(dir, { recursive: true })
+  const dir = await mediaDir(projectId, 'audio')
   const ext = extname(source).toLowerCase() || '.mp3'
   const name = `${randomUUID()}${ext}`
   await fs.copyFile(source, join(dir, name))
@@ -61,8 +60,7 @@ export async function importAudioData(
   data: ArrayBuffer
 ): Promise<string | null> {
   try {
-    const dir = audioDir(projectId)
-    await fs.mkdir(dir, { recursive: true })
+    const dir = await mediaDir(projectId, 'audio')
     const ext = extname(name).toLowerCase() || '.mp3'
     const fileName = `${randomUUID()}${ext}`
     // fs.writeFile doesn't accept a raw ArrayBuffer (only Buffer/TypedArray/DataView).

@@ -15,17 +15,24 @@ import { randomUUID } from 'crypto'
 import { newProject } from '@shared/defaults'
 import type { Project, RecentDocument } from '@shared/types'
 import { BUNDLE_EXT, extractArchive } from './archive'
+import { isInTrash } from './locate'
 import {
+  changedOutside,
   DATA_FILE,
   getProject,
   isProjectOpen,
+  lastSyncedProject,
+  locateProject,
+  moveIntoPlace,
   readProjectAt,
   registerProjectDir,
   remapAssetUrls,
   SAFE_ID,
+  setMovedListener,
+  stagingPath,
   sweepUnreferencedMedia,
+  switchProjectDir,
   unregisterProjectDir,
-  wasSavedByUs,
   writeProjectAt
 } from './storage'
 import { createWindow } from './window'
@@ -41,8 +48,12 @@ interface Doc {
   /** The `.crow` directory. */
   path: string
   win: BrowserWindow
+  /** Watches inside the document, for someone else writing its data.json. */
   watcher?: FSWatcher
   watchTimer?: NodeJS.Timeout
+  /** Watches the folder it's in, for it being renamed or moved. */
+  folderWatcher?: FSWatcher
+  folderTimer?: NodeJS.Timeout
   closing: boolean
   allowClose: boolean
 }
@@ -226,81 +237,156 @@ function syncRecent(): void {
   recentChanged()
 }
 
+/** Keeps the recent list pointing at a document that moved while open. */
+function followRecent(from: string, to: string): void {
+  const list = readRecent()
+  if (!list.includes(from) || isInTrash(to)) return
+  writeRecent([...new Set(list.map((path) => (path === from ? to : path)))])
+  recentChanged()
+}
+
 // ---------------------------------------------------------------------------
 // Flushing the renderer
 // ---------------------------------------------------------------------------
 
+const FLUSH_TIMEOUT_MS = 5000
+
 let flushSeq = 0
-const flushWaiters = new Map<number, () => void>()
+const flushWaiters = new Map<number, (error: string | null) => void>()
 
 /**
- * Asks a document window to push any save it's still debouncing, and waits
- * until it has — otherwise closing a window right after an edit would lose
- * it. Gives up after a few seconds so a hung renderer can't keep a window
- * open forever.
+ * Asks a document window to push any save it's still holding, and waits until
+ * it has — otherwise closing a window right after an edit would lose it.
+ * Resolves with null once everything is on disk, or with why it isn't. Gives
+ * up after a few seconds so a hung renderer can't keep us waiting forever.
  */
-function flushRenderer(win: BrowserWindow): Promise<void> {
-  if (win.isDestroyed()) return Promise.resolve()
+function flushRenderer(win: BrowserWindow): Promise<string | null> {
+  if (win.isDestroyed()) return Promise.resolve(null)
+  if (win.webContents.isCrashed()) return Promise.resolve('The window has stopped working.')
   const token = ++flushSeq
   return new Promise((resolve) => {
-    const done = (): void => {
+    const done = (error: string | null): void => {
       clearTimeout(timeout)
       flushWaiters.delete(token)
-      resolve()
+      resolve(error)
     }
-    const timeout = setTimeout(done, 3000)
+    const timeout = setTimeout(
+      () => done('Crow couldn’t confirm that the latest changes were saved.'),
+      FLUSH_TIMEOUT_MS
+    )
     flushWaiters.set(token, done)
     win.webContents.send('document:flush', token)
   })
 }
 
-/** Everything a document needs before its window goes: the last edits
- *  saved, then the media nothing references any more cleared out. */
-async function settle(doc: Doc): Promise<void> {
-  await flushRenderer(doc.win)
+/** Asks what to do about a document whose last edits can't be saved. */
+async function confirmDiscard(doc: Doc, reason: string): Promise<boolean> {
+  focus(doc.win)
+  const { response } = await dialog.showMessageBox(doc.win, {
+    type: 'warning',
+    message: `“${displayName(doc.path)}” couldn’t be saved.`,
+    detail: `${reason}\n\nIf you close it now, your latest changes will be lost.`,
+    buttons: ['Keep Open', 'Close Without Saving'],
+    defaultId: 0,
+    cancelId: 0
+  })
+  return response === 1
+}
+
+type Settled = 'saved' | 'discarded' | 'cancelled'
+
+/** Gets a document's last edits onto disk before its window goes. */
+async function settle(doc: Doc): Promise<Settled> {
+  const error = await flushRenderer(doc.win)
+  if (error === null) return 'saved'
+  return (await confirmDiscard(doc, error)) ? 'discarded' : 'cancelled'
+}
+
+/** Clears out the media nothing references any more. Only for a document
+ *  known to be saved: measured against an out-of-date data.json, a file the
+ *  user has just added looks like one nobody wants. */
+async function sweep(doc: Doc): Promise<void> {
   await sweepUnreferencedMedia(doc.path).catch((err) => {
     console.error('[documents] media sweep failed', err)
   })
 }
 
-/** Settles every open document, so the app can quit. */
-export async function settleAll(): Promise<void> {
+/** Settles every open document, so the app can quit. Resolves false if the
+ *  user chose to keep one that couldn't be saved, in which case nothing has
+ *  been closed. */
+export async function settleAll(): Promise<boolean> {
+  const settled: [Doc, Settled][] = []
   for (const doc of docs.values()) {
     if (doc.allowClose) continue
-    await settle(doc)
+    const outcome = await settle(doc)
+    if (outcome === 'cancelled') return false
+    settled.push([doc, outcome])
+  }
+  for (const [doc, outcome] of settled) {
+    if (outcome === 'saved') await sweep(doc)
     doc.allowClose = true
   }
+  return true
 }
 
 // ---------------------------------------------------------------------------
-// Watching for outside changes (e.g. the crow CLI)
+// Watching for outside changes (e.g. the crow CLI, or a rename in Finder)
 // ---------------------------------------------------------------------------
 
-/** Watches the document directory for someone else replacing its data.json;
- *  the window then refetches. Our own saves are recognised by their mtime. */
+/** Watches a document for someone else replacing its data.json — the window
+ *  then catches up — and its folder for the document itself being renamed. */
 function watchDocument(doc: Doc): void {
-  doc.watcher?.close()
-  doc.watcher = undefined
+  unwatchDocument(doc)
+  const { path } = doc
   try {
-    doc.watcher = watch(doc.path, (_event, filename) => {
+    doc.watcher = watch(path, (_event, filename) => {
       if (filename && filename !== DATA_FILE) return
       clearTimeout(doc.watchTimer)
       doc.watchTimer = setTimeout(() => void reloadIfChanged(doc), 200)
     })
+    doc.watcher.on('error', () => {}) // the document went; saving finds out
+    doc.folderWatcher = watch(dirname(path), () => {
+      clearTimeout(doc.folderTimer)
+      doc.folderTimer = setTimeout(() => void checkLocation(doc), 200)
+    })
+    doc.folderWatcher.on('error', () => {})
   } catch (err) {
-    console.warn('[documents] could not watch', doc.path, err)
+    console.warn('[documents] could not watch', path, err)
   }
 }
 
+function unwatchDocument(doc: Doc): void {
+  clearTimeout(doc.watchTimer)
+  clearTimeout(doc.folderTimer)
+  doc.watcher?.close()
+  doc.folderWatcher?.close()
+  doc.watcher = undefined
+  doc.folderWatcher = undefined
+}
+
 async function reloadIfChanged(doc: Doc): Promise<void> {
-  let mtime: number
+  const changed = await changedOutside(doc.id).catch(() => false)
+  if (changed && !doc.win.isDestroyed()) doc.win.webContents.send('projects:changed')
+}
+
+async function checkLocation(doc: Doc): Promise<void> {
   try {
-    mtime = (await fs.stat(join(doc.path, DATA_FILE))).mtimeMs
+    await locateProject(doc.id) // reports a move to `documentMoved`
   } catch {
-    return // mid-replace, moved or deleted
+    // Gone altogether. The next save will say so.
   }
-  if (wasSavedByUs(doc.id, mtime) || doc.win.isDestroyed()) return
-  doc.win.webContents.send('projects:changed')
+}
+
+/** An open document was renamed or moved outside the app: follow it. */
+function documentMoved(id: string, path: string): void {
+  const doc = docs.get(id)
+  if (!doc) return
+  const from = doc.path
+  doc.path = path
+  applyIdentity(doc)
+  watchDocument(doc)
+  followRecent(from, path)
+  if (!doc.win.isDestroyed()) doc.win.webContents.send('document:renamed', displayName(path))
 }
 
 // ---------------------------------------------------------------------------
@@ -334,10 +420,24 @@ async function convertOldFile(path: string): Promise<string> {
   }
 }
 
-export async function openDocument(input: string): Promise<void> {
+const opening = new Map<string, Promise<void>>()
+
+export function openDocument(input: string): Promise<void> {
   let path = resolve(input)
   // Pointing at the data.json inside a document opens the document.
   if (basename(path) === DATA_FILE && isCrowPath(dirname(path))) path = dirname(path)
+
+  // Opening takes a few steps, and a second request for the same document in
+  // the middle of them would otherwise take it for a copy of itself.
+  const underway = opening.get(path)
+  if (underway) return underway
+  const run = openDocumentAt(path).finally(() => opening.delete(path))
+  opening.set(path, run)
+  return run
+}
+
+async function openDocumentAt(input: string): Promise<void> {
+  let path = input
 
   const existing = docForPath(path)
   if (existing) {
@@ -376,15 +476,17 @@ export async function openDocument(input: string): Promise<void> {
     e.preventDefault()
     if (doc.closing) return
     doc.closing = true
-    void settle(doc).then(() => {
+    void settle(doc).then(async (outcome) => {
+      doc.closing = false
+      if (outcome === 'cancelled') return
+      if (outcome === 'saved') await sweep(doc)
       doc.allowClose = true
       win.close()
     })
   })
 
   win.on('closed', () => {
-    clearTimeout(doc.watchTimer)
-    doc.watcher?.close()
+    unwatchDocument(doc)
     docs.delete(id)
     unregisterProjectDir(id)
   })
@@ -425,8 +527,9 @@ export async function openDocumentDialog(parent?: BrowserWindow | null): Promise
   for (const path of result.filePaths) await openDocument(path)
 }
 
-/** Asks where to put a document (replacing whatever the user agreed to
- *  replace there), and returns its path — or null if cancelled. */
+/** Asks where to put a document, and returns its path — or null if cancelled.
+ *  Something may already be there: the save panel has asked whether to replace
+ *  it, so whoever writes the document does, with `moveIntoPlace`. */
 async function pickNewPath(
   parent: BrowserWindow | null | undefined,
   title: string,
@@ -450,9 +553,6 @@ async function pickNewPath(
     await showMessage(parent ?? null, 'error', `“${basename(path)}” is open.`, 'Close it first to replace it.')
     return null
   }
-  // The save panel already asked whether to replace an existing item; only
-  // ever a .crow one, since the extension is forced above.
-  await fs.rm(path, { recursive: true, force: true })
   return path
 }
 
@@ -466,10 +566,13 @@ export async function newDocument(parent?: BrowserWindow | null): Promise<void> 
     'Create'
   )
   if (!path) return
+  const staging = stagingPath(path)
   try {
-    await fs.mkdir(path, { recursive: true })
-    await writeProjectAt(path, newProject(displayName(path)))
+    await fs.mkdir(staging, { recursive: true })
+    await writeProjectAt(staging, newProject(displayName(path)))
+    await moveIntoPlace(staging, path)
   } catch (err) {
+    await fs.rm(staging, { recursive: true, force: true }).catch(() => {})
     await showMessage(parent ?? null, 'error', `Couldn't create “${basename(path)}”.`, err)
     return
   }
@@ -483,6 +586,17 @@ export async function saveDocument(win: BrowserWindow | null | undefined): Promi
   if (doc) await flushRenderer(doc.win)
 }
 
+/** Copies a document's folder. Permissions are copied too, and one that can't
+ *  be written to is a reason to make a copy — so the copy's folders are made
+ *  writable. */
+async function copyDocument(from: string, to: string): Promise<void> {
+  await fs.cp(from, to, { recursive: true })
+  await fs.chmod(to, 0o755)
+  for (const entry of await fs.readdir(to, { withFileTypes: true })) {
+    if (entry.isDirectory()) await fs.chmod(join(to, entry.name), 0o755)
+  }
+}
+
 /** Copies the document to a new place and carries on editing the copy. */
 export async function saveDocumentAs(win: BrowserWindow | null | undefined): Promise<void> {
   const doc = docForWindow(win)
@@ -490,24 +604,36 @@ export async function saveDocumentAs(win: BrowserWindow | null | undefined): Pro
   const path = await pickNewPath(doc.win, 'Save As', doc.path)
   if (!path || path === doc.path) return
 
-  await flushRenderer(doc.win)
+  const unsaved = await flushRenderer(doc.win)
+  const staging = stagingPath(path)
   try {
-    await fs.cp(doc.path, path, { recursive: true })
-    await writeProjectAt(path, { ...(await readProjectAt(path)), name: displayName(path) })
+    // Save As is also the way out when the document can't be saved where it
+    // is — even if it's gone, in which case what's left of it is the project
+    // itself, without its media.
+    const source = await locateProject(doc.id).catch(() => null)
+    if (source) await copyDocument(source, staging)
+    else await fs.mkdir(staging, { recursive: true })
+    const project =
+      (source && (await readProjectAt(staging).catch(() => null))) || lastSyncedProject(doc.id)
+    if (!project) throw new Error('There’s nothing left of it to save.')
+    await writeProjectAt(staging, { ...project, name: displayName(path) })
+    await moveIntoPlace(staging, path)
   } catch (err) {
-    await fs.rm(path, { recursive: true, force: true })
+    await fs.rm(staging, { recursive: true, force: true }).catch(() => {})
     await showMessage(doc.win, 'error', `Couldn't save “${basename(path)}”.`, err)
     return
   }
 
   doc.path = path
-  registerProjectDir(doc.id, path)
+  switchProjectDir(doc.id, path)
   applyIdentity(doc)
   watchDocument(doc)
   addRecent(path)
   // The renderer holds the whole project and saves it whole, so it has to
   // learn the new name or its next save would put the old one back.
   doc.win.webContents.send('document:renamed', displayName(path))
+  // Edits that couldn't be saved to the old place go into the new one.
+  if (unsaved !== null) await flushRenderer(doc.win)
 }
 
 /** The window shown when no document is open. */
@@ -529,7 +655,10 @@ export function hasOpenDocuments(): boolean {
 }
 
 export function registerDocumentIpc(): void {
-  ipcMain.on('document:flushed', (_e, token: number) => flushWaiters.get(token)?.())
+  setMovedListener(documentMoved)
+  ipcMain.on('document:flushed', (_e, token: number, error: string | null) =>
+    flushWaiters.get(token)?.(error)
+  )
   ipcMain.handle('documents:new', (e) => newDocument(BrowserWindow.fromWebContents(e.sender)))
   ipcMain.handle('documents:open', (e, path?: string) =>
     path ? openDocument(path) : openDocumentDialog(BrowserWindow.fromWebContents(e.sender))

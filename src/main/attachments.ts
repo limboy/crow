@@ -1,19 +1,19 @@
-import { dialog, net, protocol, shell, type BrowserWindow } from 'electron'
+import { dialog, net, protocol, type BrowserWindow } from 'electron'
 import { promises as fs } from 'fs'
 import { basename, extname, join } from 'path'
 import { pathToFileURL } from 'url'
 import { randomUUID } from 'crypto'
 import { MAX_ATTACHMENT_BYTES, type AttachmentValue } from '@shared/types'
-import { projectDir, SAFE_ID } from './storage'
+import { openStoredFile } from './openFile'
+import { mediaDir, projectDir, SAFE_ID } from './storage'
 
-export const attachmentsDir = (projectId: string): string =>
+const attachmentsDir = (projectId: string): string =>
   join(projectDir(projectId), 'attachments')
 
 // Unlike images/audio, attachments accept any extension (or none), so the
 // stored name keeps whatever the source had rather than defaulting one in.
 async function copyIntoAttachments(projectId: string, source: string): Promise<AttachmentValue> {
-  const dir = attachmentsDir(projectId)
-  await fs.mkdir(dir, { recursive: true })
+  const dir = await mediaDir(projectId, 'attachments')
   const originalName = basename(source)
   const name = `${randomUUID()}${extname(source)}`
   await fs.copyFile(source, join(dir, name))
@@ -74,8 +74,7 @@ export async function importAttachmentData(
       console.error('[importAttachmentData] refusing oversized file', name, data.byteLength)
       return null
     }
-    const dir = attachmentsDir(projectId)
-    await fs.mkdir(dir, { recursive: true })
+    const dir = await mediaDir(projectId, 'attachments')
     const fileName = `${randomUUID()}${extname(name)}`
     // fs.writeFile doesn't accept a raw ArrayBuffer (only Buffer/TypedArray/DataView).
     const buffer = Buffer.from(data)
@@ -91,15 +90,13 @@ export async function importAttachmentData(
  *  link in the renderer: navigating the window to an attachment would run the
  *  preload — and so expose `window.api` — against file contents that can have
  *  arrived inside an imported project. */
-export async function openAttachment(url: string): Promise<boolean> {
+export async function openAttachment(
+  win: BrowserWindow | null,
+  url: string,
+  name?: string
+): Promise<boolean> {
   const path = attachmentPath(url)
-  if (!path) return false
-  const error = await shell.openPath(path)
-  if (error) {
-    console.error('[openAttachment] failed to open', url, error)
-    return false
-  }
-  return true
+  return path ? openStoredFile(win, path, name) : false
 }
 
 /** Copies the stored file back out to wherever the user picks. */

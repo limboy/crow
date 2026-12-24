@@ -166,6 +166,20 @@ export function getFindCellState(
   return { matched: index !== undefined, active: index === find.currentIndex }
 }
 
+/** The same for a card, which shows several fields of one record. */
+export function getFindCardState(
+  find: ViewFindController,
+  recordId: string,
+  fields: Field[]
+): { matched: boolean; active: boolean } {
+  if (find.matches.length === 0) return { matched: false, active: false }
+  const states = fields.map((field) => getFindCellState(find, recordId, field.id))
+  return {
+    matched: states.some((state) => state.matched),
+    active: states.some((state) => state.active)
+  }
+}
+
 export function ViewFindControl({
   find,
   className

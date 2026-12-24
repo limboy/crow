@@ -1,6 +1,6 @@
 # crow CLI
 
-A zero-dependency command-line interface to the Crow desktop app, built for
+A command-line interface to the Crow desktop app, built for
 scripts and AI agents. Every command takes the path of a `.crow` document —
 the same files the app opens and saves — so it works whether or not the app is
 running, and when the document **is** open, the app notices the file changed
@@ -8,7 +8,8 @@ and shows the CLI's edits immediately.
 
 ## Setup
 
-No install needed — run it with Node (>= 18):
+No install needed — run it from the repository with Node (>= 22.18, which can read
+the TypeScript it shares with the app):
 
 ```bash
 node cli/crow.mjs help
@@ -19,6 +20,10 @@ Or link it as a global `crow` command:
 ```bash
 npm link
 ```
+
+Without the repository, use **Crow → Install 'crow' Command in PATH** in the
+app, which comes with the CLI as a single file and needs no Node at all. `npm
+run build:cli` makes that same file, at `out/cli/crow.mjs`.
 
 ## Pointing an AI agent at it
 
@@ -97,6 +102,12 @@ A `.crow` document is a folder holding `data.json` and its media, and the CLI
 edits it in place: media files are copied into the document's folders, then
 `data.json` is replaced atomically (written beside it, then renamed). You can
 pass the document folder or the `data.json` inside it.
+
+It's safe to run commands at the same time as each other, or while you edit the
+document in the app. A command that finds the document was changed under it
+starts over on the new version, and the app merges what the CLI wrote with
+edits it hasn't saved yet; only if both changed the very same cell does the
+app's value win.
 
 Single-file `.crow` exports from before version 3 aren't read — open one in
 the app once and it's converted.

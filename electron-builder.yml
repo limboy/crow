@@ -8,17 +8,20 @@ files:
   - package.json
   - '!**/.vscode/*'
   - '!out/quicklook/**'
+  - '!out/cli/**'
   - '!src/*'
   - '!cli/*'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
+  - '!vite.cli.config.ts'
   - '!{tsconfig.json,tsconfig.*.json,components.json}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
 asar: true
 # The standalone CLI ships as a real file outside the asar archive (not via
 # `files`) so "Install 'crow' Command in PATH" (src/main/cli.ts) can point a
 # plain shell wrapper straight at it — no unpacking or asar-aware fs needed.
+# `npm run build` bundles cli/crow.mjs and the app code it uses into this file.
 extraResources:
-  - from: cli/crow.mjs
+  - from: out/cli/crow.mjs
     to: cli/crow.mjs
 # Makes Crow the app that opens .crow documents. A document is a directory
 # (data.json plus its media folders); `isPackage` and the exported type below
@@ -40,7 +43,9 @@ publish:
   owner: limboy
   repo: crow
   # Release publishes immediately when CI succeeds — no manual "Publish release"
-  # click. A passing build (incl. signing/notarization) goes live automatically.
+  # click. The workflow creates it as a draft, which electron-builder uploads to
+  # as it finds it, and makes it public once the build (incl. signing and
+  # notarization) has passed.
   releaseType: release
 mac:
   target:
