@@ -16,11 +16,25 @@ import { promises as fs, existsSync } from 'fs'
 import { join, extname, basename, dirname, resolve } from 'path'
 import { randomUUID } from 'crypto'
 import { DATA_FILE, dataVersion, replaceData } from '../src/main/dataFile.ts'
+import { buildDateValue, dateValueParts, fieldDateParts } from '../src/shared/dateValues.ts'
 import { newRecord, newView } from '../src/shared/defaults.ts'
-import { migrateProject } from '../src/shared/migrate.ts'
-import { canLookUp, isLinkedField, isNumeric, linkedValue } from '../src/shared/linkedValues.ts'
 import {
-  dayOf,
+  filterOperatorsFor,
+  hasFilterValue,
+  operatorNeedsValue,
+  rollupResultKind
+} from '../src/shared/filterRecords.ts'
+import { renameFormulaFieldRefs, validateFormula } from '../src/shared/formula.ts'
+import { migrateProject } from '../src/shared/migrate.ts'
+import {
+  canLookUp,
+  canRollUpField,
+  isFormulaField,
+  isLinkedField,
+  isNumeric,
+  withLinkedValues
+} from '../src/shared/linkedValues.ts'
+import {
   isRelativeRange,
   localToday,
   RELATIVE_RANGES,
@@ -31,15 +45,17 @@ import {
   CHOICE_COLORS,
   DATE_FORMATS,
   FIELD_TYPES,
+  NUMBER_FORMAT_STYLES,
   ROLLUP_AGGREGATES
 } from '../src/shared/schema.ts'
 import { deleteField, deleteTable, patchTable, reconcileTableRelations } from '../src/shared/tables.ts'
 
 const isTimestampField = (type) => type === 'createdTime' || type === 'lastModifiedTime'
 
-/** Field types worked out from the record's own timestamps or the records it
- *  links to. They have no stored value, so nothing may write to them. */
-const isComputedField = (type) => isTimestampField(type) || isLinkedField(type)
+/** Field types worked out from the record's own timestamps, formulas, or the
+ *  records it links to. They have no stored value, so nothing may write to them. */
+const isComputedField = (type) =>
+  isTimestampField(type) || isLinkedField(type) || isFormulaField(type)
 
 /** The value a field reads for a record, whether it's stored or derived —
  *  short of lookups and rollups, which take the rest of the project to work
@@ -194,7 +210,8 @@ function linkTargetFor(project, ref, fieldName) {
 
 /** How a record reads when linked from another table: its first field's
  *  value, matching the label the app shows. Never follows a relation — one
- *  level is enough to name a row, and it can't recurse. */
+ *  level is enough to name a row, and it can't recurse. That first field may be
+ *  a computed one, so both have to come from `computedTablesFor`. */
 function recordLabel(table, record) {
   const primary = table.fields[0]
   const raw = primary ? cellValue(primary, record) : undefined
@@ -209,6 +226,23 @@ function recordLabel(table, record) {
   if (primary.type === 'video' || primary.type === 'attachment') return 'Untitled'
   if (primary.type === 'checkbox') return raw === true ? 'Checked' : 'Untitled'
   return String(raw)
+}
+
+/** Tables with their labels worked out, by project and table id. */
+const labelled = new WeakMap()
+
+/** `target` with what its records are called filled in, for finding them by
+ *  name. A table's names are taken as they were when the command started,
+ *  except in `editing`, the table it's writing to. */
+function labelledTable(project, target, editing) {
+  const primary = target.fields[0]
+  if (!primary || !(isLinkedField(primary.type) || isFormulaField(primary.type))) return target
+  const known = labelled.get(project) ?? new Map()
+  labelled.set(project, known)
+  if (target.id !== editing?.id && known.has(target.id)) return known.get(target.id)
+  const computed = computedTablesFor(project).find((t) => t.id === target.id)
+  known.set(target.id, computed)
+  return computed
 }
 
 /** One link target: a record id, a unique id prefix, or the text of the
@@ -243,7 +277,7 @@ function choiceIdFor(field, name) {
   return choice.id
 }
 
-async function coerceValue(field, value, project) {
+async function coerceValue(field, value, project, table) {
   if (isComputedField(field.type)) {
     fail(`Field "${field.name}" is a ${field.type} field; its value is worked out and can't be written to`)
   }
@@ -275,7 +309,9 @@ async function coerceValue(field, value, project) {
       break
     }
     case 'date': {
-      const str = String(value)
+      const str = String(value).trim()
+      const existing = dateValueParts(str)
+      if (existing) return buildDateValue(existing)
       const local = /^(\d{4}-\d{2}-\d{2})(?:[T\s](\d{1,2}):(\d{2}))?$/.exec(str)
       if (local) {
         const parsedDay = new Date(`${local[1]}T00:00:00`)
@@ -296,7 +332,7 @@ async function coerceValue(field, value, project) {
       }
       const date = new Date(str)
       if (Number.isNaN(date.getTime())) {
-        fail(`Field "${field.name}" expects a date or local date-time (YYYY-MM-DD[THH:mm]), got ${JSON.stringify(value)}`)
+        fail(`Field "${field.name}" expects a date, local date-time, or range (YYYY-MM-DD[THH:mm][/YYYY-MM-DD[THH:mm]]), got ${JSON.stringify(value)}`)
       }
       const pad = (n) => String(n).padStart(2, '0')
       const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
@@ -313,7 +349,8 @@ async function coerceValue(field, value, project) {
       const target = linkedTable(project, field)
       if (!target) fail(`Field "${field.name}" links to a table that no longer exists`)
       const refs = Array.isArray(value) ? value : [value]
-      const ids = refs.map((ref) => linkedRecordId(target, field, ref))
+      const named = labelledTable(project, target, table)
+      const ids = refs.map((ref) => linkedRecordId(named, field, ref))
       if (field.relation.multiple === false && ids.length > 1) {
         fail(`Field "${field.name}" links to a single record, got ${ids.length}`)
       }
@@ -409,7 +446,7 @@ async function applyValues(table, record, input, project) {
     if (value === null) {
       delete record.values[field.id]
     } else {
-      record.values[field.id] = await coerceValue(field, value, project)
+      record.values[field.id] = await coerceValue(field, value, project, table)
     }
   }
 }
@@ -438,19 +475,27 @@ function textOf(field, record, tables) {
   }
 }
 
-/** The value a field shows, lookups and rollups included. */
-function shownValue(field, record, table, project) {
-  return isLinkedField(field.type)
-    ? linkedValue(field, record, table, project.tables, textOf)
-    : cellValue(field, record)
+/** The value a field shows, lookups, rollups and formulas included. */
+function computedTablesFor(project) {
+  return withLinkedValues(project.tables, textOf)
+}
+
+function shownValue(field, record, table, project, computedTables) {
+  if (isLinkedField(field.type) || isFormulaField(field.type)) {
+    const computed = (computedTables ?? computedTablesFor(project)).find((t) => t.id === table.id)
+    const row = computed?.records.find((r) => r.id === record.id)
+    return row ? row.values[field.id] : undefined
+  }
+  return cellValue(field, record)
 }
 
 /** Stored record -> agent-friendly shape (values keyed by field name, choices
  *  and linked records by name). */
-function humanize(table, record, project) {
+function humanize(table, record, project, computedTables) {
+  const tables = computedTables ?? computedTablesFor(project)
   const values = {}
   for (const field of table.fields) {
-    const raw = shownValue(field, record, table, project)
+    const raw = shownValue(field, record, table, project, tables)
     if (raw === undefined || raw === null) continue
     if (field.type === 'select') {
       const name = choiceName(field, raw)
@@ -460,7 +505,7 @@ function humanize(table, record, project) {
       if (names.length > 0) values[field.name] = names
     } else if (field.type === 'relation') {
       // Links whose record is gone are dropped, the way the app renders them.
-      const target = linkedTable(project, field)
+      const target = tables.find((t) => t.id === field.relation?.tableId)
       if (!target) continue
       const labels = (Array.isArray(raw) ? raw : [])
         .map((id) => target.records.find((r) => r.id === id))
@@ -474,47 +519,84 @@ function humanize(table, record, project) {
   return { id: record.id, createdAt: record.createdAt, updatedAt: record.updatedAt ?? record.createdAt, values }
 }
 
-const isDateLike = (field) => field.type === 'date' || isTimestampField(field.type)
-const isNumberLike = (field) => isNumeric(field) || field.type === 'rollup'
+const isDateLike = (field) =>
+  field.type === 'date' ||
+  isTimestampField(field.type) ||
+  (field.type === 'rollup' && rollupResultKind(field) === 'date')
+/** A formula can come to anything, so it's not known to be either of these. */
+const isNumberLike = (field) =>
+  (isNumeric(field) && !isFormulaField(field.type)) ||
+  (field.type === 'rollup' && rollupResultKind(field) === 'number')
 
-/** A date-ish value as the local day and time it falls on. */
-function localMoment(field, value) {
-  if (!isTimestampField(field.type)) return value
-  const date = new Date(value)
-  const pad = (n) => String(n).padStart(2, '0')
-  return `${dayOf(date)}T${pad(date.getHours())}:${pad(date.getMinutes())}`
-}
+const isDay = (value) => /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(value)
+const isNumberText = (value) =>
+  value !== '' && typeof value !== 'boolean' && !Number.isNaN(Number(value))
+const sign = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 
-/** Orders a value against what a query names: negative, zero or positive. A
- *  day takes in everything that happens on it, so 10:00 today is neither
- *  before nor after "today". */
+/** Where a value starts and ends against what a query names: negative, zero or
+ *  positive for each. Only a date range has an end of its own. A day takes in
+ *  everything that happens on it, so 10:00 today is neither before nor after
+ *  "today". Undefined if a formula came to something else altogether. */
 function compareTo(field, actual, expected) {
+  const day = resolveDay(String(expected), localToday())
+  if (isFormulaField(field.type)) {
+    if (isDay(day)) return dateValueParts(actual) && compareDates(field, actual, day)
+    if (isNumberText(expected)) {
+      if (typeof actual !== 'number') return undefined
+      const order = actual - Number(expected)
+      return { start: order, end: order }
+    }
+    fail(`Field "${field.name}" is a formula, compared with a number or a date (YYYY-MM-DD[THH:mm], today, tomorrow or yesterday); got ${JSON.stringify(expected)}`)
+  }
   if (isDateLike(field)) {
-    const wanted = resolveDay(String(expected), localToday())
-    if (!/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(wanted)) {
+    if (!isDay(day)) {
       fail(`Field "${field.name}" is compared with a date (YYYY-MM-DD[THH:mm]), today, tomorrow or yesterday; got ${JSON.stringify(expected)}`)
     }
-    const moment = localMoment(field, actual).slice(0, wanted.length)
-    return moment < wanted ? -1 : moment > wanted ? 1 : 0
+    return compareDates(field, actual, day)
   }
   if (isNumberLike(field)) {
-    const wanted = Number(expected)
-    if (expected === '' || typeof expected === 'boolean' || Number.isNaN(wanted)) {
+    if (!isNumberText(expected)) {
       fail(`Field "${field.name}" is compared with a number, got ${JSON.stringify(expected)}`)
     }
-    return actual - wanted
+    const order = actual - Number(expected)
+    return { start: order, end: order }
   }
   fail(`Field "${field.name}" is a ${field.type} field, which has no order; gt, gte, lt and lte work on numbers and dates`)
+}
+
+function compareDates(field, actual, wanted) {
+  const parts = fieldDateParts(field, actual)
+  if (!parts) return undefined
+  const at = (date, time) => (time ? `${date}T${time}` : date)
+  const start = at(parts.date, parts.time)
+  // A range up to a day goes on until that day is over.
+  const end = parts.endDate ? at(parts.endDate, parts.endTime ?? '23:59') : start
+  return {
+    start: sign(start.slice(0, wanted.length), wanted),
+    end: sign(end.slice(0, wanted.length), wanted)
+  }
 }
 
 const has = (actual, text) =>
   (Array.isArray(actual) ? actual : [String(actual)]).some((item) =>
     String(item).toLowerCase().includes(String(text).toLowerCase())
   )
+/** Whether a value has a place in the order, and `test` holds for it. */
+const ordered = (field, actual, expected, test) => {
+  if (actual === undefined) return false
+  const order = compareTo(field, actual, expected)
+  return order !== undefined && test(order)
+}
 const equals = (field, actual, expected) => {
   if (actual === undefined) return expected === null
   if (expected === null) return false
-  if (isDateLike(field)) return compareTo(field, actual, expected) === 0
+  // A range is on every day it takes in.
+  const dated =
+    isDateLike(field) ||
+    (isFormulaField(field.type) &&
+      dateValueParts(actual) !== undefined &&
+      isDay(resolveDay(String(expected), localToday())))
+  if (dated) return ordered(field, actual, expected, ({ start, end }) => start <= 0 && end >= 0)
   return Array.isArray(actual) ? actual.includes(expected) : actual === expected
 }
 const list = (operator, expected) =>
@@ -530,19 +612,19 @@ const WHERE_OPERATORS = {
     !list('notIn', expected).some((item) => equals(field, actual, item)),
   contains: (_field, actual, expected) => actual !== undefined && has(actual, expected),
   notContains: (_field, actual, expected) => actual === undefined || !has(actual, expected),
-  gt: (field, actual, expected) => actual !== undefined && compareTo(field, actual, expected) > 0,
-  gte: (field, actual, expected) => actual !== undefined && compareTo(field, actual, expected) >= 0,
-  lt: (field, actual, expected) => actual !== undefined && compareTo(field, actual, expected) < 0,
-  lte: (field, actual, expected) => actual !== undefined && compareTo(field, actual, expected) <= 0,
+  gt: (field, actual, expected) => ordered(field, actual, expected, ({ start }) => start > 0),
+  gte: (field, actual, expected) => ordered(field, actual, expected, ({ end }) => end >= 0),
+  lt: (field, actual, expected) => ordered(field, actual, expected, ({ start }) => start < 0),
+  lte: (field, actual, expected) => ordered(field, actual, expected, ({ start }) => start <= 0),
   within: (field, actual, expected) => {
-    if (!isDateLike(field)) fail(`"within" works on dates; "${field.name}" is a ${field.type} field`)
+    if (!isDateLike(field) && !isFormulaField(field.type)) fail(`"within" works on dates; "${field.name}" is a ${field.type} field`)
     if (!isRelativeRange(expected)) {
       fail(`"within" takes one of ${Object.keys(RELATIVE_RANGES).join(', ')}, got ${JSON.stringify(expected)}`)
     }
-    if (actual === undefined) return false
+    const parts = fieldDateParts(field, actual)
+    if (!parts) return false
     const [first, last] = resolveRange(expected, localToday())
-    const day = localMoment(field, actual).slice(0, 10)
-    return day >= first && day <= last
+    return parts.date <= last && (parts.endDate ?? parts.date) >= first
   },
   empty: (_field, actual, expected) => (actual === undefined) === (expected === true)
 }
@@ -573,8 +655,9 @@ function selectRecords(project, table, raw) {
       return { field, test: (actual) => WHERE_OPERATORS[operator](field, actual, operand) }
     })
   })
+  const computed = computedTablesFor(project)
   return table.records.filter((record) => {
-    const { values } = humanize(table, record, project)
+    const { values } = humanize(table, record, project, computed)
     return rules.every(({ field, test }) => test(values[field.name]))
   })
 }
@@ -589,6 +672,7 @@ function sortRecords(project, table, records, raw) {
     return { field: resolveField(table, reverse ? part.slice(1) : part), reverse }
   })
   if (keys.length === 0) fail('--sort takes field names, e.g. --sort "Due,-Priority"')
+  const computed = computedTablesFor(project)
   const rank = (field, record) => {
     if (field.type === 'select') {
       const at = field.options?.choices.findIndex((c) => c.id === record.values[field.id]) ?? -1
@@ -596,9 +680,9 @@ function sortRecords(project, table, records, raw) {
     }
     if (field.type === 'checkbox') return record.values[field.id] === true ? 0 : 1
     const value =
-      isNumberLike(field) || isDateLike(field) || isLinkedField(field.type)
-        ? shownValue(field, record, table, project)
-        : textOf(field, record, project.tables)
+      isNumberLike(field) || isDateLike(field) || isLinkedField(field.type) || isFormulaField(field.type)
+        ? shownValue(field, record, table, project, computed)
+        : textOf(field, record, computed)
     return value === null || value === '' ? undefined : value
   }
   const ranked = records.map((record) => ({
@@ -623,7 +707,36 @@ function sortRecords(project, table, records, raw) {
 // Schema helpers
 // ---------------------------------------------------------------------------
 
-function buildField(name, type, choiceNames = [], relation, dateFormat, linked) {
+function parseNumberFormat(raw) {
+  if (raw === undefined) return undefined
+  const obj = typeof raw === 'string' ? parseJsonArg(raw, '--number-format') : raw
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    fail('--number-format must be a JSON object like {"style":"currency","currency":"$","precision":2}')
+  }
+  if (!NUMBER_FORMAT_STYLES.includes(obj.style)) {
+    fail(`Unknown number format style "${obj.style}". Valid styles: ${NUMBER_FORMAT_STYLES.join(', ')}`)
+  }
+  const fmt = { style: obj.style }
+  if (typeof obj.precision === 'number' && Number.isInteger(obj.precision) && obj.precision >= 0 && obj.precision <= 6) {
+    fmt.precision = obj.precision
+  }
+  if (obj.style === 'currency' && typeof obj.currency === 'string') fmt.currency = obj.currency
+  if (typeof obj.thousands === 'boolean') fmt.thousands = obj.thousands
+  if (obj.style === 'progress' && typeof obj.progressMax === 'number' && obj.progressMax > 0) {
+    fmt.progressMax = obj.progressMax
+  }
+  return fmt
+}
+
+function buildField(
+  name,
+  type,
+  choiceNames = [],
+  relation,
+  dateFormat,
+  linked,
+  { formula, numberFormat, dateRange } = {}
+) {
   if (!FIELD_TYPES.includes(type)) {
     fail(`Unknown field type "${type}". Valid types: ${FIELD_TYPES.join(', ')}`)
   }
@@ -632,6 +745,15 @@ function buildField(name, type, choiceNames = [], relation, dateFormat, linked) 
   }
   const field = { id: uuid(), name, type }
   if (isTimestampField(type)) field.dateFormat = dateFormat ?? DATE_FORMATS[0]
+  else if (dateFormat !== undefined) field.dateFormat = dateFormat
+  if (type === 'date' && dateRange) field.dateRange = true
+  if (numberFormat !== undefined) field.numberFormat = numberFormat
+  if (type === 'formula') {
+    if (typeof formula !== 'string' || !formula.trim()) {
+      fail(`Field "${name}" is a formula; pass its expression with --formula <expr>`)
+    }
+    field.formula = formula.trim()
+  }
   if (isLinkedField(type)) field.linked = linked
   if (type === 'select' || type === 'multiSelect') {
     field.options = {
@@ -662,8 +784,73 @@ function linkedSchema(project, table, field) {
   }
 }
 
+/** Resolves linked filter specs `[{"field":"Status","operator":"is","value":"Done"}]`
+ *  against the target table into stored `FilterRule[]`. */
+function parseLinkedFilters(project, target, raw) {
+  if (raw === undefined) return undefined
+  const specs = typeof raw === 'string' ? parseJsonArg(raw, '--filter') : raw
+  if (!Array.isArray(specs)) fail('--filter must be a JSON array of {"field","operator","value"} rules')
+  return specs.map((spec) => {
+    if (!spec || typeof spec !== 'object') fail('Each filter rule must be an object')
+    const field = resolveField(target, spec.field)
+    const operators = filterOperatorsFor(field)
+    let operator = spec.operator ?? ['is', 'contains'].find((op) => operators.includes(op)) ?? operators[0]
+    if (!operators.includes(operator)) {
+      fail(`"${operator}" doesn't work on "${field.name}", a ${field.type} field. Operators: ${operators.join(', ')}`)
+    }
+    const rule = { id: uuid(), fieldId: field.id }
+    if (field.type === 'checkbox') {
+      // Ticked or not is all the operator says; "is false" is another "isNot".
+      if (![undefined, true, false].includes(spec.value)) {
+        fail(`Field "${field.name}" is filtered by true or false, got ${JSON.stringify(spec.value)}`)
+      }
+      if (spec.value === false) operator = operator === 'is' ? 'isNot' : 'is'
+      return { ...rule, operator }
+    }
+    if (!operatorNeedsValue(field, operator)) return { ...rule, operator }
+    if (!hasFilterValue(spec)) {
+      fail(`Filtering "${field.name}" by "${operator}" needs a "value"; for empty ones use the operator isEmpty`)
+    }
+    return { ...rule, operator, value: linkedFilterValue(project, field, operator, spec.value) }
+  })
+}
+
+/** What a filter compares with, as it's stored: choices and linked records by
+ *  id, everything else as given, once it's known to make sense. */
+function linkedFilterValue(project, field, operator, value) {
+  const choiceId = (name) => {
+    const choice = (field.options?.choices ?? []).find(
+      (c) => c.id === name || c.name.toLowerCase() === String(name).toLowerCase()
+    )
+    if (!choice) fail(`Choice "${name}" not found in "${field.name}"`)
+    return choice.id
+  }
+  if (operator === 'isAnyOf' || operator === 'isNoneOf') {
+    return (Array.isArray(value) ? value : [value]).map(choiceId)
+  }
+  if (Array.isArray(value)) fail(`Filtering "${field.name}" by "${operator}" takes a single value`)
+  if (field.type === 'select' || field.type === 'multiSelect') return choiceId(value)
+  if (field.type === 'relation') {
+    const linked = linkedTable(project, field)
+    if (!linked) fail(`Field "${field.name}" links to a table that no longer exists`)
+    return linkedRecordId(labelledTable(project, linked), field, value)
+  }
+  if (operator === 'within') {
+    if (!isRelativeRange(value)) {
+      fail(`"within" takes one of ${Object.keys(RELATIVE_RANGES).join(', ')}, got ${JSON.stringify(value)}`)
+    }
+  } else if (isDateLike(field)) {
+    if (!isDay(resolveDay(String(value), localToday()))) {
+      fail(`Field "${field.name}" is compared with a date (YYYY-MM-DD[THH:mm]), today, tomorrow or yesterday; got ${JSON.stringify(value)}`)
+    }
+  } else if (isNumberLike(field) && !isNumberText(value)) {
+    fail(`Field "${field.name}" is compared with a number, got ${JSON.stringify(value)}`)
+  }
+  return value
+}
+
 /** The `linked` part of a new lookup or rollup, from the names given for it. */
-function linkedOptions(project, table, name, type, { through, field: fieldName, aggregate }) {
+function linkedOptions(project, table, name, type, { through, field: fieldName, aggregate, filter, 'filter-match': filterMatch }) {
   if (typeof through !== 'string') {
     fail(`Field "${name}" is a ${type}; name the relation field it reads through with --through <field>`)
   }
@@ -671,17 +858,29 @@ function linkedOptions(project, table, name, type, { through, field: fieldName, 
   if (relation.type !== 'relation') fail(`"${relation.name}" isn't a relation field, so "${name}" can't read through it`)
   const target = linkedTable(project, relation)
   if (!target) fail(`"${relation.name}" links to a table that no longer exists`)
+  const filters = parseLinkedFilters(project, target, filter)
+  const filterPart =
+    filters && filters.length > 0
+      ? { filters, filterMatch: filterMatch === 'any' ? 'any' : 'all' }
+      : {}
   if (type === 'rollup') {
     aggregate ??= 'count'
     if (!ROLLUP_AGGREGATES.includes(aggregate)) {
       fail(`Unknown aggregate "${aggregate}". Valid aggregates: ${ROLLUP_AGGREGATES.join(', ')}`)
     }
-    if (aggregate === 'count') return { relationFieldId: relation.id, aggregate }
+    if (aggregate === 'count') return { relationFieldId: relation.id, aggregate, ...filterPart }
   }
   if (typeof fieldName !== 'string') fail(`Field "${name}" needs the field of "${target.name}" it reads: --field <name>`)
   const source = resolveField(target, fieldName)
-  if (type === 'rollup' && !isNumeric(source)) {
-    fail(`A rollup's ${aggregate} needs a number field; "${source.name}" is a ${source.type} field`)
+  if (type === 'rollup' && !canRollUpField(source, aggregate)) {
+    const kind = rollupResultKind({ id: '', name: '', type: 'rollup', linked: { relationFieldId: relation.id, aggregate } })
+    if (kind === 'number' && aggregate !== 'unique') {
+      fail(`A rollup's ${aggregate} needs a number field; "${source.name}" is a ${source.type} field`)
+    }
+    if (kind === 'date') {
+      fail(`A rollup's ${aggregate} needs a date field; "${source.name}" is a ${source.type} field`)
+    }
+    fail(`A rollup's ${aggregate} can't read "${source.name}", a ${source.type} field`)
   }
   if (type === 'lookup' && !canLookUp(source)) {
     fail(`A lookup can't show "${source.name}", a ${source.type} field`)
@@ -689,7 +888,8 @@ function linkedOptions(project, table, name, type, { through, field: fieldName, 
   return {
     relationFieldId: relation.id,
     fieldId: source.id,
-    ...(type === 'rollup' ? { aggregate } : {})
+    ...(type === 'rollup' ? { aggregate } : {}),
+    ...filterPart
   }
 }
 
@@ -702,7 +902,14 @@ function tableSchema(project, table) {
       name: f.name,
       type: f.type,
       ...(f.options ? { choices: f.options.choices.map((c) => c.name) } : {}),
-      ...(isTimestampField(f.type) ? { dateFormat: f.dateFormat ?? DATE_FORMATS[0] } : {}),
+      ...(isTimestampField(f.type)
+        ? { dateFormat: f.dateFormat ?? DATE_FORMATS[0] }
+        : f.dateFormat
+          ? { dateFormat: f.dateFormat }
+          : {}),
+      ...(f.dateRange ? { dateRange: true } : {}),
+      ...(f.numberFormat ? { numberFormat: f.numberFormat } : {}),
+      ...(f.formula ? { formula: f.formula } : {}),
       ...(f.type === 'relation'
         ? {
             linkTable: linkedTable(project, f)?.name ?? null,
@@ -769,7 +976,13 @@ function fieldsFromFlag(raw, project, self) {
             inverseFieldId: uuid()
           }
         : undefined,
-      s.dateFormat
+      s.dateFormat,
+      undefined,
+      {
+        formula: s.formula,
+        numberFormat: s.numberFormat ? parseNumberFormat(s.numberFormat) : undefined,
+        dateRange: s.dateRange === true
+      }
     )
   )
   const names = fields.map((f) => f.name.toLowerCase())
@@ -856,6 +1069,7 @@ COMMANDS
   delete-table <file.crow> <table> --yes   Delete a table and all its records (requires --yes;
                                            a project always keeps at least one table)
   add-field <file.crow> <name> <type> [--choices "A,B,C"] [--table NAME] [--date-format NAME]
+            [--date-range] [--number-format JSON] [--formula EXPR]
                                            Add a field. Types: ${FIELD_TYPES.join(', ')}
                                            A relation field takes --link-table <name>, the table
                                            in the same project its records link to (may be its
@@ -863,13 +1077,23 @@ COMMANDS
                                            paired field is created automatically.
                                            A lookup or rollup field reads the records linked by
                                            a relation field of the same table, --through <field>.
+                                           Optional --filter '[{"field":"Status","operator":"is","value":"Done"}]'
+                                           and --filter-match all|any filter linked records first.
+                                           Operators are those of a view's filters: contains,
+                                           notContains, is, isNot, isAnyOf, isNoneOf, gt, gte,
+                                           lt, lte, within, isEmpty, isNotEmpty — whichever the
+                                           field's type has. Left out, it's "is", or "contains"
+                                           for multi-select and relation fields.
                                            lookup: --field <name> shows that field of theirs.
                                            rollup: --aggregate ${ROLLUP_AGGREGATES.join('|')}
-                                           (default count); all but count take the number field
-                                           to read with --field <name>.
+                                           (default count); all but count take --field <name>.
+                                           formula: --formula <expr> computes a value per record
+                                           using {Field Name} references and functions.
   update-field <file.crow> <name> [--rename NEW] [--add-choices "A,B"] [--rename-choice "OLD=NEW"]
-               [--date-format NAME] [--table NAME]
-                                           Rename a field, or change its choices or date format,
+               [--date-format NAME] [--date-range] [--number-format JSON] [--formula EXPR]
+               [--table NAME]
+                                           Rename a field (auto-updating formula references), or
+                                           change its choices, formatting, date range or formula,
                                            keeping its values. Its type can only be changed in
                                            the app.
   delete-field <file.crow> <name> [--table NAME]
@@ -906,10 +1130,11 @@ QUERIES (--where)
   is, isNot                 equal to the value or not; null means empty
   in, notIn                 equal to any in an array, or to none
   contains, notContains     has the text in it, whatever the case
-  gt, gte, lt, lte          numbers and dates only
+  gt, gte, lt, lte          numbers and dates only, or a formula that comes to one
   within                    dates only: ${Object.keys(RELATIVE_RANGES).slice(0, 6).join(', ')},
                             ${Object.keys(RELATIVE_RANGES).slice(6).join(', ')}
   empty                     true or false
+  A date range matches any day it takes in; lt and gt go by the day it starts.
   Dates are compared by day unless given a time, and can be "today", "tomorrow" or
   "yesterday": '{"Due":{"lt":"today"},"Status":{"isNot":"Done"}}' is what's overdue.
 
@@ -1055,7 +1280,7 @@ const commands = {
 
   async 'add-field'({ positional, flags }) {
     const [ref, name, type] = positional
-    if (!ref || !name || !type) fail('Usage: add-field <file.crow> <name> <type> [--choices "A,B,C"] [--link-table NAME] [--single] [--date-format NAME]')
+    if (!ref || !name || !type) fail('Usage: add-field <file.crow> <name> <type> [--choices "A,B,C"] [--link-table NAME] [--single] [--date-format NAME] [--date-range] [--number-format JSON] [--formula EXPR]')
     const choices = typeof flags.choices === 'string' ? flags.choices.split(',').map((c) => c.trim()).filter(Boolean) : []
     const schema = await mutateProject(ref, (project) => {
       const table = resolveTable(project, flags.table)
@@ -1069,7 +1294,16 @@ const commands = {
             }
           : undefined
       const linked = isLinkedField(type) ? linkedOptions(project, table, name, type, flags) : undefined
-      const field = buildField(name, type, choices, relation, flags['date-format'], linked)
+      const numberFormat = parseNumberFormat(flags['number-format'])
+      if (type === 'formula' && typeof flags.formula === 'string') {
+        const check = validateFormula(flags.formula, table.fields)
+        if (!check.valid) fail(check.error)
+      }
+      const field = buildField(name, type, choices, relation, flags['date-format'], linked, {
+        formula: flags.formula,
+        numberFormat,
+        dateRange: flags['date-range'] === true
+      })
       const before = { ...table, fields: [...table.fields] }
       table.fields.push(field)
       syncRelations(project, before)
@@ -1080,16 +1314,27 @@ const commands = {
 
   async 'update-field'({ positional, flags }) {
     const [ref, name] = positional
-    const usage = 'Usage: update-field <file.crow> <name> [--rename NEW] [--add-choices "A,B"] [--rename-choice "OLD=NEW"] [--date-format NAME] [--table NAME]'
-    const changes = ['rename', 'add-choices', 'rename-choice', 'date-format'].filter((key) => key in flags)
-    if (!ref || !name || changes.length === 0 || changes.some((key) => typeof flags[key] !== 'string')) fail(usage)
+    const usage = 'Usage: update-field <file.crow> <name> [--rename NEW] [--add-choices "A,B"] [--rename-choice "OLD=NEW"] [--date-format NAME] [--number-format JSON] [--formula EXPR] [--date-range] [--table NAME]'
+    const stringChanges = ['rename', 'add-choices', 'rename-choice', 'date-format', 'number-format', 'formula'].filter((key) => key in flags)
+    const hasBoolChange = 'date-range' in flags
+    if (!ref || !name || (stringChanges.length === 0 && !hasBoolChange) || stringChanges.some((key) => typeof flags[key] !== 'string')) fail(usage)
     const schema = await mutateProject(ref, (project) => {
       const table = resolveTable(project, flags.table)
       const field = resolveField(table, name)
       if (flags.rename) {
+        const oldName = field.name
+        const fields = table.fields.map((f) => ({ ...f }))
         const taken = table.fields.find((f) => f.name.toLowerCase() === flags.rename.toLowerCase())
         if (taken && taken !== field) assertFieldNameFree(table, flags.rename)
         field.name = flags.rename
+        for (const candidate of table.fields) {
+          if (candidate.type === 'formula' && candidate.formula) {
+            candidate.formula = renameFormulaFieldRefs(candidate.formula, oldName, field.name, {
+              id: field.id,
+              fields
+            })
+          }
+        }
       }
       if (flags['add-choices'] || flags['rename-choice']) {
         if (field.type !== 'select' && field.type !== 'multiSelect') {
@@ -1111,11 +1356,26 @@ const commands = {
         }
       }
       if (flags['date-format']) {
-        if (!isTimestampField(field.type)) fail(`"${field.name}" is a ${field.type} field, which has no date format`)
+        if (!isTimestampField(field.type) && field.type !== 'date' && field.type !== 'formula' && field.type !== 'rollup') {
+          fail(`"${field.name}" is a ${field.type} field, which has no date format`)
+        }
         if (!DATE_FORMATS.includes(flags['date-format'])) {
           fail(`Unknown date format "${flags['date-format']}". Valid formats: ${DATE_FORMATS.join(', ')}`)
         }
         field.dateFormat = flags['date-format']
+      }
+      if (flags['number-format']) {
+        field.numberFormat = parseNumberFormat(flags['number-format'])
+      }
+      if (flags.formula) {
+        if (field.type !== 'formula') fail(`"${field.name}" is a ${field.type} field, not a formula`)
+        const check = validateFormula(flags.formula, table.fields, field.id)
+        if (!check.valid) fail(check.error)
+        field.formula = flags.formula.trim()
+      }
+      if ('date-range' in flags) {
+        if (field.type !== 'date') fail(`"${field.name}" is a ${field.type} field, not a date`)
+        field.dateRange = flags['date-range'] !== 'false'
       }
       return schemaOf(project, table)
     })
@@ -1142,7 +1402,8 @@ const commands = {
     const total = records.length
     const offset = flags.offset ? Number(flags.offset) : 0
     const limit = flags.limit ? Number(flags.limit) : Infinity
-    records = records.slice(offset, offset + limit).map((r) => humanize(table, r, project))
+    const computed = computedTablesFor(project)
+    records = records.slice(offset, offset + limit).map((r) => humanize(table, r, project, computed))
     output({ project: project.name, table: table.name, total, records })
   },
 

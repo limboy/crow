@@ -1,4 +1,5 @@
 import { Check, Paperclip, Play, Video } from 'lucide-react'
+import { isFormulaError } from '@shared/formula'
 import type { Field } from '@shared/types'
 import {
   attachmentsFrom,
@@ -7,6 +8,7 @@ import {
   displayValue,
   isEmptyValue,
   linkedRecords,
+  progressRatio,
   recordLabel,
   relationTable,
   videoFrom,
@@ -199,6 +201,48 @@ export function ValueDisplay({
           ))}
         </span>
       )
+    case 'number':
+    case 'rollup':
+    case 'formula': {
+      if (field.type === 'formula' && isFormulaError(value)) {
+        return (
+          <span
+            className={cn(
+              'inline-flex items-center rounded bg-destructive/10 px-1.5 py-0.5 font-mono text-xs text-destructive',
+              className
+            )}
+          >
+            {value}
+          </span>
+        )
+      }
+      if (field.numberFormat?.style === 'progress' && typeof value === 'number') {
+        const ratio = progressRatio(value, field.numberFormat)
+        const label = displayValue(field, value)
+        return (
+          <span className={cn('flex w-full min-w-0 items-center gap-2', className)}>
+            <span className="h-2 min-w-10 flex-1 overflow-hidden rounded-full bg-muted">
+              <span
+                className="block h-full rounded-full bg-primary transition-[width]"
+                style={{ width: `${Math.round(ratio * 100)}%` }}
+              />
+            </span>
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{label}</span>
+          </span>
+        )
+      }
+      return (
+        <span
+          className={cn(
+            wrapClass,
+            typeof value === 'number' && 'tabular-nums',
+            className
+          )}
+        >
+          {displayValue(field, value)}
+        </span>
+      )
+    }
     default:
       return <span className={cn(wrapClass, className)}>{displayValue(field, value)}</span>
   }

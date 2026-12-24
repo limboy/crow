@@ -1,11 +1,30 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Plus, X } from 'lucide-react'
-import { canLookUp, isLinkedField, isNumeric } from '@shared/linkedValues'
+import { rollupResultKind } from '@shared/filterRecords'
+import {
+  evaluateFormula,
+  fieldValueForFormula,
+  formulaFieldRef,
+  isFormulaError,
+  resolveFormulaField,
+  validateFormula
+} from '@shared/formula'
+import {
+  canLookUp,
+  canRollUpField,
+  isFormulaField,
+  isLinkedField
+} from '@shared/linkedValues'
 import type {
   DateFormat,
   Field,
   FieldType,
+  FilterMatch,
+  FilterRule,
   LinkedOptions,
+  NumberFormat,
+  NumberFormatStyle,
+  RecordRow,
   RollupAggregate,
   SelectChoice
 } from '@shared/types'
@@ -33,26 +52,55 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { FilterRuleRow } from '@/components/toolbar/FilterPopover'
 import {
+  cellValue,
   CHOICE_COLOR_ORDER,
   CHOICE_DOT_CLASSES,
   DATE_FORMATS,
+  displayValue,
   FIELD_TYPES,
   formatTimestamp,
   isTimestampField,
-  nextChoiceColor
+  nextChoiceColor,
+  operatorsFor
 } from '@/lib/fields'
 import { useProjectTables } from '@/lib/relations'
+import { useToday } from '@/lib/today'
 import { cn } from '@/lib/utils'
 
 const uuid = (): string => crypto.randomUUID()
+const DEFAULT_OPTION = '__default__'
 
 const ROLLUP_OPTIONS: { value: RollupAggregate; label: string }[] = [
   { value: 'count', label: 'Number of links' },
   { value: 'sum', label: 'Sum' },
   { value: 'average', label: 'Average' },
   { value: 'min', label: 'Smallest' },
-  { value: 'max', label: 'Largest' }
+  { value: 'max', label: 'Largest' },
+  { value: 'unique', label: 'Count unique' },
+  { value: 'join', label: 'Join unique values' },
+  { value: 'earliest', label: 'Earliest date' },
+  { value: 'latest', label: 'Latest date' }
+]
+
+const NUMBER_FORMAT_OPTIONS: { value: string; label: string }[] = [
+  { value: DEFAULT_OPTION, label: 'Plain number' },
+  { value: 'decimal', label: 'Decimal (1,234.56)' },
+  { value: 'currency', label: 'Currency ($1,234.56)' },
+  { value: 'percent', label: 'Percent (75%)' },
+  { value: 'progress', label: 'Progress bar' }
+]
+
+const PRECISION_OPTIONS: { value: string; label: string }[] = [
+  { value: DEFAULT_OPTION, label: 'Auto' },
+  { value: '0', label: '0 (123)' },
+  { value: '1', label: '1 (123.4)' },
+  { value: '2', label: '2 (123.45)' },
+  { value: '3', label: '3 (123.456)' },
+  { value: '4', label: '4 (123.4567)' }
 ]
 
 function OptionSelect({
@@ -101,6 +149,7 @@ export function FieldDialog({
   field,
   defaultType,
   siblings = [],
+  sampleRecord,
   onSubmit
 }: {
   open: boolean
@@ -109,6 +158,8 @@ export function FieldDialog({
   defaultType?: FieldType
   /** The other fields of the table, for the types that read through one. */
   siblings?: Field[]
+  /** First record of the table, used for live formula previews. */
+  sampleRecord?: RecordRow
   onSubmit: (field: Field) => void
 }): React.JSX.Element {
   const [name, setName] = useState('')
@@ -118,7 +169,11 @@ export function FieldDialog({
   const [relationTableId, setRelationTableId] = useState('')
   const [relationMultiple, setRelationMultiple] = useState(true)
   const [linked, setLinked] = useState<LinkedOptions>({ relationFieldId: '' })
-  const [dateFormat, setDateFormat] = useState<DateFormat>(DATE_FORMATS[0].value)
+  const [dateFormat, setDateFormat] = useState<DateFormat | typeof DEFAULT_OPTION>(DEFAULT_OPTION)
+  const [dateRange, setDateRange] = useState(false)
+  const [numberFormat, setNumberFormat] = useState<NumberFormat | undefined>(undefined)
+  const [formula, setFormula] = useState('')
+  const formulaRef = useRef<HTMLTextAreaElement>(null)
   // Each format is labelled by what it does to a real timestamp, so the list
   // reads as a preview rather than a set of pattern strings. Frozen when the
   // dialog opens so the sample doesn't tick over mid-choice.
@@ -126,6 +181,7 @@ export function FieldDialog({
   // A relation can point at any table in the project, including its own — a
   // task with sub-tasks, say.
   const tables = useProjectTables()
+  const today = useToday()
   // Lookups and rollups need a link to read through, so they're only offered
   // once the table has one.
   const links = siblings.filter((f) => f.type === 'relation' && f.id !== field?.id)
@@ -135,14 +191,21 @@ export function FieldDialog({
 
   useEffect(() => {
     if (open) {
+      const initialType = field?.type ?? defaultType ?? 'text'
       setName(field?.name ?? '')
-      setType(field?.type ?? defaultType ?? 'text')
+      setType(initialType)
       setChoices(field?.options?.choices ?? [])
       setNewChoice('')
       setRelationTableId(field?.relation?.tableId ?? tables[0]?.id ?? '')
       setRelationMultiple(field?.relation?.multiple ?? true)
       setLinked(field?.linked ?? { relationFieldId: links[0]?.id ?? '' })
-      setDateFormat(field?.dateFormat ?? DATE_FORMATS[0].value)
+      setDateFormat(
+        field?.dateFormat ??
+          (isTimestampField(initialType) ? DATE_FORMATS[0].value : DEFAULT_OPTION)
+      )
+      setDateRange(field?.dateRange ?? false)
+      setNumberFormat(field?.numberFormat)
+      setFormula(field?.formula ?? '')
       setSample(new Date().toISOString())
     }
   }, [open, field])
@@ -150,19 +213,62 @@ export function FieldDialog({
   const hasChoices = type === 'select' || type === 'multiSelect'
   const isRelation = type === 'relation'
   const isTimestamp = isTimestampField(type)
+  const isDate = type === 'date'
   const isLinked = isLinkedField(type)
-  // The linked table is the one thing a relation can't do without; everything
-  // else about a field has a sensible default.
+  const isFormula = isFormulaField(type)
+
   const through = links.find((f) => f.id === linked.relationFieldId)
   const throughTable = tables.find((t) => t.id === through?.relation?.tableId)
   const aggregate = linked.aggregate ?? 'count'
   const counts = type === 'rollup' && aggregate === 'count'
-  const readable = (throughTable?.fields ?? []).filter(type === 'lookup' ? canLookUp : isNumeric)
+  const readable = (throughTable?.fields ?? []).filter((candidate) =>
+    type === 'lookup' ? canLookUp(candidate) : canRollUpField(candidate, aggregate)
+  )
   const source = readable.find((f) => f.id === linked.fieldId)
+
+  const rollupKind =
+    type === 'rollup' ? rollupResultKind({ id: '', name: '', type: 'rollup', linked: { ...linked, aggregate } }) : undefined
+  const supportsNumberFormat =
+    type === 'number' || isFormula || (type === 'rollup' && rollupKind === 'number')
+  const supportsDateFormat =
+    isTimestamp || isDate || isFormula || (type === 'rollup' && rollupKind === 'date')
+
+  const formulaValidation = useMemo(
+    () => (isFormula ? validateFormula(formula, siblings, field?.id) : { valid: true }),
+    [isFormula, formula, siblings, field?.id]
+  )
+
+  const formulaPreview = useMemo(() => {
+    if (!isFormula || !formulaValidation.valid || !sampleRecord) return undefined
+    const raw = evaluateFormula(
+      formula,
+      (refName) => {
+        const ref = resolveFormulaField(refName, siblings)
+        if (!ref) return '#FIELD!'
+        return fieldValueForFormula(ref, sampleRecord, tables, (f, r, all) =>
+          displayValue(f, cellValue(f, r), all)
+        )
+      },
+      today
+    )
+    if (raw === undefined) return 'Empty'
+    if (isFormulaError(raw)) return raw
+    const previewField: Field = {
+      id: field?.id ?? '__preview__',
+      name: name || 'Formula',
+      type: 'formula',
+      formula,
+      numberFormat,
+      dateFormat: dateFormat === DEFAULT_OPTION ? undefined : dateFormat
+    }
+    return displayValue(previewField, raw, tables)
+  }, [isFormula, formulaValidation.valid, sampleRecord, formula, siblings, tables, today, field?.id, name, numberFormat, dateFormat])
+
   const canSubmit =
     name.trim() !== '' &&
     (!isRelation || relationTableId !== '') &&
-    (!isLinked || (through !== undefined && (counts || source !== undefined)))
+    (!isLinked || (through !== undefined && (counts || source !== undefined))) &&
+    (!isFormula || formulaValidation.valid)
 
   const addChoice = (): void => {
     const trimmed = newChoice.trim()
@@ -171,22 +277,53 @@ export function FieldDialog({
     setNewChoice('')
   }
 
+  const insertFieldRef = (fieldName: string): void => {
+    const token = formulaFieldRef(fieldName)
+    const el = formulaRef.current
+    if (!el) {
+      setFormula((prev) => `${prev}${token}`)
+      return
+    }
+    const start = el.selectionStart ?? formula.length
+    const end = el.selectionEnd ?? formula.length
+    const next = formula.slice(0, start) + token + formula.slice(end)
+    setFormula(next)
+    requestAnimationFrame(() => {
+      el.focus()
+      const cursor = start + token.length
+      el.setSelectionRange(cursor, cursor)
+    })
+  }
+
   const handleSubmit = (): void => {
     const trimmed = name.trim()
     if (!canSubmit) return
     const keepsInverse =
       field?.type === 'relation' && field.relation?.tableId === relationTableId
+    const resolvedDateFormat = isTimestamp
+      ? dateFormat === DEFAULT_OPTION
+        ? DATE_FORMATS[0].value
+        : dateFormat
+      : supportsDateFormat && dateFormat !== DEFAULT_OPTION
+        ? dateFormat
+        : undefined
+    const cleanedFilters = linked.filters && linked.filters.length > 0 ? linked.filters : undefined
     onSubmit({
       id: field?.id ?? uuid(),
       name: trimmed,
       type,
       options: hasChoices ? { choices } : undefined,
-      dateFormat: isTimestamp ? dateFormat : undefined,
+      dateFormat: resolvedDateFormat,
+      dateRange: isDate && dateRange ? true : undefined,
+      numberFormat: supportsNumberFormat ? numberFormat : undefined,
+      formula: isFormula ? formula.trim() : undefined,
       linked: isLinked
         ? {
             relationFieldId: linked.relationFieldId,
             fieldId: counts ? undefined : linked.fieldId,
-            aggregate: type === 'rollup' ? aggregate : undefined
+            aggregate: type === 'rollup' ? aggregate : undefined,
+            filters: cleanedFilters,
+            filterMatch: cleanedFilters ? (linked.filterMatch ?? 'all') : undefined
           }
         : undefined,
       relation: isRelation
@@ -200,9 +337,13 @@ export function FieldDialog({
     onOpenChange(false)
   }
 
+  const otherFields = siblings.filter((f) => f.id !== field?.id)
+  const linkedFilters = linked.filters ?? []
+  const linkedFilterMatch: FilterMatch = linked.filterMatch ?? 'all'
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{field ? 'Edit field' : 'New field'}</DialogTitle>
         </DialogHeader>
@@ -215,7 +356,7 @@ export function FieldDialog({
               autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleSubmit()}
+              onKeyDown={(e) => e.key === 'Enter' && !isFormula && handleSubmit()}
               placeholder="Field name"
             />
           </div>
@@ -233,7 +374,13 @@ export function FieldDialog({
                 ])
               )}
               value={type}
-              onValueChange={(v) => setType(v as FieldType)}
+              onValueChange={(v) => {
+                const nextType = v as FieldType
+                setType(nextType)
+                if (isTimestampField(nextType) && dateFormat === DEFAULT_OPTION) {
+                  setDateFormat(DATE_FORMATS[0].value)
+                }
+              }}
             >
               <SelectTrigger className="w-full">
                 <SelectValue />
@@ -251,20 +398,84 @@ export function FieldDialog({
             </Select>
           </div>
 
-          {isTimestamp && (
+          {isFormula && (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="field-formula">Formula</Label>
+                <span className="text-[11px] text-muted-foreground">
+                  Use {'{Field Name}'}, IF, SUM, DAYS, CONCAT…
+                </span>
+              </div>
+              <Textarea
+                ref={formulaRef}
+                id="field-formula"
+                rows={3}
+                className="font-mono text-xs"
+                value={formula}
+                onChange={(e) => setFormula(e.target.value)}
+                placeholder='e.g. IF({Status} = "Done", 100, {Price} * {Qty})'
+              />
+              {otherFields.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {otherFields.map((candidate) => (
+                    <button
+                      key={candidate.id}
+                      type="button"
+                      onClick={() => insertFieldRef(candidate.name)}
+                      className="rounded border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                    >
+                      {formulaFieldRef(candidate.name)}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {formula.trim() !== '' && !formulaValidation.valid && (
+                <p className="text-xs text-destructive">{formulaValidation.error}</p>
+              )}
+              {formulaValidation.valid && formulaPreview !== undefined && (
+                <div className="flex items-center gap-2 rounded-md border bg-muted/30 px-2.5 py-1.5 text-xs">
+                  <span className="text-muted-foreground">Preview (row 1):</span>
+                  <span
+                    className={cn(
+                      'truncate font-medium',
+                      isFormulaError(formulaPreview) && 'font-mono text-destructive'
+                    )}
+                  >
+                    {formulaPreview}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {isDate && (
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={dateRange}
+                onCheckedChange={(checked) => setDateRange(checked === true)}
+              />
+              Allow date range (start → end)
+            </label>
+          )}
+
+          {supportsDateFormat && (
             <div className="flex flex-col gap-1.5">
-              <Label>Date format</Label>
+              <Label>{isFormula ? 'Date format (optional)' : 'Date format'}</Label>
               <Select
-                items={Object.fromEntries(
-                  DATE_FORMATS.map((info) => [info.value, formatTimestamp(sample, info.value)])
-                )}
+                items={{
+                  ...(isTimestamp ? {} : { [DEFAULT_OPTION]: 'Locale default' }),
+                  ...Object.fromEntries(
+                    DATE_FORMATS.map((info) => [info.value, formatTimestamp(sample, info.value)])
+                  )
+                }}
                 value={dateFormat}
-                onValueChange={(v) => setDateFormat(v as DateFormat)}
+                onValueChange={(v) => setDateFormat(v as DateFormat | typeof DEFAULT_OPTION)}
               >
                 <SelectTrigger className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
+                  {!isTimestamp && <SelectItem value={DEFAULT_OPTION}>Locale default</SelectItem>}
                   {DATE_FORMATS.map((info) => (
                     <SelectItem key={info.value} value={info.value}>
                       {formatTimestamp(sample, info.value)}
@@ -273,6 +484,14 @@ export function FieldDialog({
                 </SelectContent>
               </Select>
             </div>
+          )}
+
+          {supportsNumberFormat && (
+            <NumberFormatSection
+              label={isFormula ? 'Number format (optional)' : 'Format'}
+              value={numberFormat}
+              onChange={setNumberFormat}
+            />
           )}
 
           {isRelation && (
@@ -332,11 +551,90 @@ export function FieldDialog({
                   value={source?.id ?? ''}
                   placeholder={
                     throughTable && readable.length === 0
-                      ? `${throughTable.name} has no number fields`
+                      ? `${throughTable.name} has no compatible fields`
                       : 'Pick a field'
                   }
                   onChange={(fieldId) => setLinked({ ...linked, fieldId })}
                 />
+              )}
+              {throughTable && throughTable.fields.length > 0 && (
+                <div className="flex flex-col gap-2 rounded-md border bg-muted/20 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs text-muted-foreground">
+                      Filter linked {throughTable.name} (optional)
+                    </Label>
+                    {linkedFilters.length > 1 && (
+                      <ToggleGroup
+                        aria-label="Linked filter match mode"
+                        variant="segmented"
+                        size="xs"
+                        spacing={0}
+                        value={[linkedFilterMatch]}
+                        onValueChange={(value) => {
+                          const next = value[0]
+                          if (next === 'all' || next === 'any') {
+                            setLinked({ ...linked, filterMatch: next })
+                          }
+                        }}
+                      >
+                        <ToggleGroupItem value="all">All</ToggleGroupItem>
+                        <ToggleGroupItem value="any">Any</ToggleGroupItem>
+                      </ToggleGroup>
+                    )}
+                  </div>
+                  {linkedFilters.length > 0 && (
+                    <div className="flex flex-col gap-1.5">
+                      {linkedFilters.map((rule) => (
+                        <FilterRuleRow
+                          key={rule.id}
+                          rule={rule}
+                          fields={throughTable.fields}
+                          onPatch={(patch: Partial<FilterRule>) =>
+                            setLinked({
+                              ...linked,
+                              filters: linkedFilters.map((r) =>
+                                r.id === rule.id ? { ...r, ...patch } : r
+                              )
+                            })
+                          }
+                          onRemove={() =>
+                            setLinked({
+                              ...linked,
+                              filters: linkedFilters.filter((r) => r.id !== rule.id)
+                            })
+                          }
+                        />
+                      ))}
+                    </div>
+                  )}
+                  <div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      className="h-6 px-1.5 text-xs text-muted-foreground"
+                      onClick={() => {
+                        const targetField = throughTable.fields[0]
+                        if (!targetField) return
+                        setLinked({
+                          ...linked,
+                          filters: [
+                            ...linkedFilters,
+                            {
+                              id: uuid(),
+                              fieldId: targetField.id,
+                              operator: operatorsFor(targetField)[0].value,
+                              value: undefined
+                            }
+                          ]
+                        })
+                      }}
+                    >
+                      <Plus className="size-3" />
+                      Add condition
+                    </Button>
+                  </div>
+                </div>
               )}
             </>
           )}
@@ -371,7 +669,9 @@ export function FieldDialog({
                               )
                             }
                           >
-                            <span className={cn('size-3.5 rounded-full', CHOICE_DOT_CLASSES[color])} />
+                            <span
+                              className={cn('size-3.5 rounded-full', CHOICE_DOT_CLASSES[color])}
+                            />
                           </DropdownMenuItem>
                         ))}
                       </DropdownMenuContent>
@@ -433,5 +733,110 @@ export function FieldDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+function NumberFormatSection({
+  label,
+  value,
+  onChange
+}: {
+  label: string
+  value: NumberFormat | undefined
+  onChange: (next: NumberFormat | undefined) => void
+}): React.JSX.Element {
+  const styleValue = value?.style ?? DEFAULT_OPTION
+
+  const setStyle = (next: string): void => {
+    if (next === DEFAULT_OPTION) {
+      onChange(undefined)
+      return
+    }
+    const style = next as NumberFormatStyle
+    onChange({
+      style,
+      precision: style === 'currency' ? (value?.precision ?? 2) : value?.precision,
+      currency: style === 'currency' ? (value?.currency ?? '$') : undefined,
+      thousands: value?.thousands ?? true,
+      progressMax: style === 'progress' ? (value?.progressMax ?? 100) : undefined
+    })
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <OptionSelect
+        label={label}
+        options={NUMBER_FORMAT_OPTIONS}
+        value={styleValue}
+        onChange={setStyle}
+      />
+      {value && (
+        <div className="grid grid-cols-2 gap-2 rounded-md border bg-muted/20 p-2.5">
+          {value.style === 'currency' && (
+            <div className="flex flex-col gap-1">
+              <Label className="text-xs">Symbol</Label>
+              <Input
+                className="h-8"
+                value={value.currency ?? '$'}
+                onChange={(e) => onChange({ ...value, currency: e.target.value })}
+                placeholder="$"
+              />
+            </div>
+          )}
+          {value.style === 'progress' && (
+            <div className="flex flex-col gap-1">
+              <Label className="text-xs">Max value</Label>
+              <Input
+                type="number"
+                className="h-8"
+                value={value.progressMax ?? 100}
+                onChange={(e) => {
+                  const num = Number(e.target.value)
+                  onChange({ ...value, progressMax: Number.isFinite(num) && num > 0 ? num : 100 })
+                }}
+              />
+            </div>
+          )}
+          <div className="flex flex-col gap-1">
+            <Label className="text-xs">Decimals</Label>
+            <Select
+              items={Object.fromEntries(PRECISION_OPTIONS.map((o) => [o.value, o.label]))}
+              value={value.precision === undefined ? DEFAULT_OPTION : String(value.precision)}
+              onValueChange={(next) =>
+                onChange({
+                  ...value,
+                  precision: next === DEFAULT_OPTION ? undefined : Number(next)
+                })
+              }
+            >
+              <SelectTrigger size="sm" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {PRECISION_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>
+                    {o.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          {(value.style === 'decimal' || value.style === 'currency' || value.style === 'percent') && (
+            <label className="col-span-2 flex items-center gap-2 pt-1 text-xs text-muted-foreground">
+              <Checkbox
+                checked={value.thousands !== false}
+                onCheckedChange={(checked) => onChange({ ...value, thousands: checked === true })}
+              />
+              Use thousands separator
+            </label>
+          )}
+          {value.style === 'percent' && (
+            <p className="col-span-2 text-[11px] text-muted-foreground">
+              Values like 0.75 display as 75%.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
   )
 }

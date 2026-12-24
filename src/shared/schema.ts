@@ -1,4 +1,10 @@
-import type { ChoiceColor, DateFormat, FieldType, RollupAggregate } from './types'
+import type {
+  ChoiceColor,
+  DateFormat,
+  FieldType,
+  NumberFormatStyle,
+  RollupAggregate
+} from './types'
 
 /** The values of a string union, in the order written. Spelled out as a record
  *  so that leaving one out — or a new one being added — is a type error. */
@@ -21,7 +27,8 @@ export const FIELD_TYPES = members<FieldType>({
   createdTime: true,
   lastModifiedTime: true,
   lookup: true,
-  rollup: true
+  rollup: true,
+  formula: true
 })
 
 /** What a rollup can make of the records it reads. */
@@ -30,7 +37,19 @@ export const ROLLUP_AGGREGATES = members<RollupAggregate>({
   sum: true,
   average: true,
   min: true,
-  max: true
+  max: true,
+  unique: true,
+  join: true,
+  earliest: true,
+  latest: true
+})
+
+/** Display styles for number / numeric rollup / numeric formula fields. */
+export const NUMBER_FORMAT_STYLES = members<NumberFormatStyle>({
+  decimal: true,
+  currency: true,
+  percent: true,
+  progress: true
 })
 
 /** How a createdTime/lastModifiedTime field can render its timestamp. */

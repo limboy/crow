@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode
 } from 'react'
@@ -68,6 +69,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
   const queryClient = useQueryClient()
   const projectMatch = useMatch('/project/:id')
   const activeDocumentId = projectMatch?.params.id ?? null
+  // The document this window holds right now. Several switches can be waiting
+  // at once, and each has to let go of whichever document the one before it
+  // left behind — not the one that was open when it was asked for.
+  const currentDocumentId = useRef(activeDocumentId)
+  useEffect(() => {
+    currentDocumentId.current = activeDocumentId
+  }, [activeDocumentId])
 
   const [standalone, setStandalone] = useState<boolean>(
     () => new URLSearchParams(location.search).get('standalone') === '1'
@@ -142,8 +150,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
   }, [standalone, activeDocumentId])
 
   const completeSwitch = useCallback(
-    (previousId: string | null, result: SwitchDocumentResult): SwitchDocumentResult => {
+    (result: SwitchDocumentResult): SwitchDocumentResult => {
       if (result.status === 'switched') {
+        const previousId = currentDocumentId.current
+        currentDocumentId.current = result.id
         if (previousId && previousId !== result.id) {
           releaseDocument(previousId)
           clearHistory(previousId)
@@ -167,12 +177,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
       setSwitchingPath(path)
       try {
         const result = await window.api.switchDocument(path)
-        return completeSwitch(activeDocumentId, result)
+        return completeSwitch(result)
       } finally {
         setSwitchingPath((current) => (current === path ? null : current))
       }
     },
-    [activeDocumentId, completeSwitch]
+    [completeSwitch]
   )
 
   const createDocumentInFolder = useCallback(
@@ -182,9 +192,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
         await Promise.resolve()
       }
       const result = await window.api.newDocumentInFolder(folderPath)
-      return completeSwitch(activeDocumentId, result)
+      return completeSwitch(result)
     },
-    [activeDocumentId, completeSwitch]
+    [completeSwitch]
   )
 
   const addDroppedPaths = useCallback(

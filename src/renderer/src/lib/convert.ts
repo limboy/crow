@@ -1,4 +1,14 @@
-import type { ChartSpec, Field, FieldType, FilterRule, SelectChoice, Table, View } from '@shared/types'
+import { sameFilterKind } from '@shared/filterRecords'
+import { renameFormulaFieldRefs } from '@shared/formula'
+import type {
+  ChartSpec,
+  ColorRule,
+  Field,
+  FilterRule,
+  SelectChoice,
+  Table,
+  View
+} from '@shared/types'
 import { cellToText, isCheckboxText, parseCellText } from './cellText'
 import {
   cellValue,
@@ -27,7 +37,17 @@ export function changeField(table: Table, next: Field, tables: Table[]): FieldCh
   const old = table.fields.find((field) => field.id === next.id)
   if (!old) return { table, lost: 0 }
   const withField = (field: Field): Field[] =>
-    table.fields.map((candidate) => (candidate.id === field.id ? field : candidate))
+    table.fields.map((candidate) => {
+      if (candidate.id === field.id) return field
+      if (candidate.type === 'formula' && candidate.formula && old.name !== field.name) {
+        const updated = renameFormulaFieldRefs(candidate.formula, old.name, field.name, {
+          id: field.id,
+          fields: table.fields
+        })
+        return updated === candidate.formula ? candidate : { ...candidate, formula: updated }
+      }
+      return candidate
+    })
 
   if (old.type === next.type && old.relation?.tableId === next.relation?.tableId) {
     // Limiting a relation to one link keeps the first; syncing the pair of
@@ -74,7 +94,7 @@ export function changeField(table: Table, next: Field, tables: Table[]): FieldCh
       ...table,
       fields: withField(field),
       records,
-      views: sameFilters(old.type, next.type)
+      views: sameFilterKind(old.type, next.type)
         ? table.views
         : table.views.map((view) => withoutFilters(view, next.id))
     },
@@ -120,13 +140,6 @@ function convertValue(
   return { value: result, partial, newChoices: parsed?.newChoices }
 }
 
-/** Whether a filter written for one type still means the same for the other. */
-function sameFilters(a: FieldType, b: FieldType): boolean {
-  const kind = (type: FieldType): string =>
-    type === 'url' ? 'text' : type === 'rating' ? 'number' : isTimestampField(type) ? 'date' : type
-  return kind(a) === kind(b) && a !== 'relation'
-}
-
 /** A filter left comparing against the old type's values — a choice id, say —
  *  would match nothing and empty the view. */
 function withoutFilters(view: View, fieldId: string): View {
@@ -140,8 +153,17 @@ function withoutFilters(view: View, fieldId: string): View {
           }))
         }
       : {}
+  const colorRules: { colorRules?: ColorRule[] } =
+    view.type !== 'dashboard' && view.config.colorRules
+      ? {
+          colorRules: view.config.colorRules.map((rule) => ({
+            ...rule,
+            filters: rule.filters.filter(keep)
+          }))
+        }
+      : {}
   return {
     ...view,
-    config: { ...view.config, filters: view.config.filters.filter(keep), ...charts }
+    config: { ...view.config, filters: view.config.filters.filter(keep), ...charts, ...colorRules }
   } as View
 }

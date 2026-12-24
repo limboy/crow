@@ -17,7 +17,13 @@ export async function loadApp(...paths) {
     // would find the websocket's port taken.
     server: { middlewareMode: true, hmr: false, ws: false },
     optimizeDeps: { noDiscovery: true },
-    resolve: { alias: { '@': join(root, 'src/renderer/src'), '@shared': join(root, 'src/shared') } }
+    resolve: {
+      alias: {
+        '@': join(root, 'src/renderer/src'),
+        '@shared': join(root, 'src/shared'),
+        electron: join(root, 'tests/support/electron.mjs')
+      }
+    }
   })
   after(() => server.close())
   const modules = []

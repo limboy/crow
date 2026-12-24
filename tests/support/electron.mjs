@@ -1,0 +1,62 @@
+import { EventEmitter } from 'node:events'
+import { tmpdir } from 'node:os'
+
+/** Just enough of Electron for the main process's modules to run in a test. */
+
+export const app = {
+  isPackaged: true,
+  getPath: () => process.env.CROW_TEST_USER_DATA ?? tmpdir(),
+  addRecentDocument() {},
+  clearRecentDocuments() {},
+  focus() {},
+  show() {}
+}
+
+export const ipcMain = Object.assign(new EventEmitter(), { handle() {} })
+export const shell = { showItemInFolder() {}, openExternal() {}, openPath() {} }
+export const dialog = {
+  messages: [],
+  async showMessageBox(...args) {
+    dialog.messages.push(args.at(-1))
+    return { response: 0 }
+  }
+}
+
+export class BrowserWindow extends EventEmitter {
+  /** Every window made so far, by a test or by the app. */
+  static all = []
+  static getFocusedWindow = () => null
+  static fromWebContents = () => null
+  destroyed = false
+  focused = 0
+  /** What the renderer does when asked to save: resolves with an error or null. */
+  onFlush = async () => null
+
+  constructor() {
+    super()
+    BrowserWindow.all.push(this)
+    this.webContents = Object.assign(new EventEmitter(), {
+      isCrashed: () => false,
+      setWindowOpenHandler() {},
+      send: (channel, token) => {
+        if (channel !== 'document:flush') return
+        void this.onFlush().then((error) => ipcMain.emit('document:flushed', {}, token, error))
+      }
+    })
+  }
+  isDestroyed() { return this.destroyed }
+  isMinimized() { return false }
+  show() {}
+  focus() { this.focused++ }
+  loadURL(url) { this.url = url }
+  getPosition() { return [0, 0] }
+  setTitle(title) { this.title = title }
+  setRepresentedFilename() {}
+  close() {
+    let prevented = false
+    this.emit('close', { preventDefault: () => (prevented = true) })
+    if (prevented || this.destroyed) return
+    this.destroyed = true
+    this.emit('closed')
+  }
+}

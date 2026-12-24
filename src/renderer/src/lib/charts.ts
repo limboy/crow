@@ -1,5 +1,6 @@
 import { addDays, addMonths, addWeeks, addYears, format as formatDate, startOfWeek } from 'date-fns'
 import { ChartBar, ChartColumn, ChartLine, ChartPie, Hash, type LucideIcon } from 'lucide-react'
+import { rollupResultKind } from '@shared/filterRecords'
 import type {
   ChartAggregate,
   ChartDateGrain,
@@ -136,14 +137,17 @@ export function canGroupBy(field: Field): boolean {
 
 /** Fields an aggregate other than `count` can read. */
 export function canAggregate(field: Field): boolean {
-  return field.type === 'number' || field.type === 'rating' || field.type === 'rollup'
+  if (field.type === 'number' || field.type === 'rating' || field.type === 'formula') return true
+  return field.type === 'rollup' && rollupResultKind(field) === 'number'
 }
 
 /** Whether a grouping field buckets onto a timeline rather than into
  *  categories — which decides the date-grain control, gap filling, and
  *  whether the tail folds into "Other" or is trimmed to the recent end. */
 export function isDateGroupField(field: Field | undefined): boolean {
-  return field !== undefined && (field.type === 'date' || isTimestampField(field.type))
+  if (!field) return false
+  if (field.type === 'date' || isTimestampField(field.type)) return true
+  return field.type === 'rollup' && rollupResultKind(field) === 'date'
 }
 
 /** What a chart still needs before it can draw anything, as a sentence for the

@@ -1,4 +1,5 @@
-import type { Field, Project, RecordRow, Table, View } from './types'
+import { rollupResultKind, sameFilterKind } from './filterRecords.ts'
+import type { ColorRule, Field, Project, RecordRow, Table, View } from './types'
 
 /**
  * Edits to a table that reach past it — into the table it's linked to, or into
@@ -278,7 +279,61 @@ export function patchTable(project: Project, tableId: string, fn: (table: Table)
   if (!before) return project
   const next = fn(before)
   if (next === before) return project
-  return reconcileTableRelations(replaceTable(project, next), before, tableId)
+  return detachLinkedFilters(
+    reconcileTableRelations(replaceTable(project, next), before, tableId),
+    before
+  )
+}
+
+/**
+ * Lookups and rollups can filter the records they read by any field of that
+ * table. When such a field becomes another type, what the condition compares
+ * with no longer means anything, so it's cut loose from the field. It then
+ * reads like one whose field was deleted: the lookup or rollup shows nothing,
+ * and its settings ask for the condition to be set again.
+ */
+function detachLinkedFilters(project: Project, before: Table): Project {
+  const after = project.tables.find((table) => table.id === before.id)
+  if (!after || after.fields === before.fields) return project
+  const changed = new Set<string>()
+  for (const old of before.fields) {
+    const next = after.fields.find((field) => field.id === old.id)
+    if (!next || next === old) continue
+    const same =
+      next.type === old.type
+        ? next.relation?.tableId === old.relation?.tableId &&
+          (old.type !== 'rollup' || rollupResultKind(next) === rollupResultKind(old))
+        : sameFilterKind(old.type, next.type)
+    if (!same) changed.add(old.id)
+  }
+  if (changed.size === 0) return project
+
+  const readsTable = (table: Table, field: Field): boolean =>
+    table.fields.find((f) => f.id === field.linked?.relationFieldId)?.relation?.tableId === before.id
+  const affected = (table: Table, field: Field): boolean =>
+    (field.linked?.filters ?? []).some((rule) => changed.has(rule.fieldId)) &&
+    readsTable(table, field)
+  const tables = project.tables.map((table) =>
+    table.fields.some((field) => affected(table, field))
+      ? {
+          ...table,
+          fields: table.fields.map((field) =>
+            affected(table, field)
+              ? {
+                  ...field,
+                  linked: {
+                    ...field.linked!,
+                    filters: field.linked!.filters!.map((rule) =>
+                      changed.has(rule.fieldId) ? { ...rule, fieldId: '', value: undefined } : rule
+                    )
+                  }
+                }
+              : field
+          )
+        }
+      : table
+  )
+  return { ...project, tables }
 }
 
 /** A project always keeps at least one table, mirroring how views work.
@@ -305,6 +360,20 @@ function withoutKey<T>(
   return rest
 }
 
+function cleanColorRules(
+  rules: ColorRule[] | undefined,
+  fieldId: string
+): ColorRule[] | undefined {
+  if (!rules) return undefined
+  const next = rules
+    .filter((rule) => !(rule.target === 'cell' && rule.fieldId === fieldId))
+    .map((rule) => ({
+      ...rule,
+      filters: rule.filters.filter((f) => f.fieldId !== fieldId)
+    }))
+  return next.length > 0 ? next : undefined
+}
+
 /** Removes the field plus every reference to it in records and view configs. */
 export function deleteField(table: Table, fieldId: string): Table {
   const stripValues = (r: RecordRow): RecordRow => {
@@ -325,11 +394,15 @@ export function deleteField(table: Table, fieldId: string): Table {
           config: {
             ...view.config,
             ...shared,
+            fieldOrder: view.config.fieldOrder?.filter((id) => id !== fieldId),
             groupByFieldId:
               view.config.groupByFieldId === fieldId ? undefined : view.config.groupByFieldId,
+            collapsedGroups:
+              view.config.groupByFieldId === fieldId ? undefined : view.config.collapsedGroups,
             columnWidths: withoutKey(view.config.columnWidths, fieldId),
             summaries: withoutKey(view.config.summaries, fieldId),
-            audioPlayback: withoutKey(view.config.audioPlayback, fieldId)
+            audioPlayback: withoutKey(view.config.audioPlayback, fieldId),
+            colorRules: cleanColorRules(view.config.colorRules, fieldId)
           }
         }
       case 'kanban':
@@ -338,8 +411,10 @@ export function deleteField(table: Table, fieldId: string): Table {
           config: {
             ...view.config,
             ...shared,
+            fieldOrder: view.config.fieldOrder?.filter((id) => id !== fieldId),
             groupByFieldId:
-              view.config.groupByFieldId === fieldId ? undefined : view.config.groupByFieldId
+              view.config.groupByFieldId === fieldId ? undefined : view.config.groupByFieldId,
+            colorRules: cleanColorRules(view.config.colorRules, fieldId)
           }
         }
       case 'gallery':
@@ -348,7 +423,9 @@ export function deleteField(table: Table, fieldId: string): Table {
           config: {
             ...view.config,
             ...shared,
-            coverFieldId: view.config.coverFieldId === fieldId ? undefined : view.config.coverFieldId
+            fieldOrder: view.config.fieldOrder?.filter((id) => id !== fieldId),
+            coverFieldId: view.config.coverFieldId === fieldId ? undefined : view.config.coverFieldId,
+            colorRules: cleanColorRules(view.config.colorRules, fieldId)
           }
         }
       case 'calendar':
@@ -357,7 +434,9 @@ export function deleteField(table: Table, fieldId: string): Table {
           config: {
             ...view.config,
             ...shared,
-            dateFieldId: view.config.dateFieldId === fieldId ? undefined : view.config.dateFieldId
+            fieldOrder: view.config.fieldOrder?.filter((id) => id !== fieldId),
+            dateFieldId: view.config.dateFieldId === fieldId ? undefined : view.config.dateFieldId,
+            colorRules: cleanColorRules(view.config.colorRules, fieldId)
           }
         }
       // A chart that was reading the deleted field keeps its place and falls

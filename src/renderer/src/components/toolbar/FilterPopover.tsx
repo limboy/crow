@@ -1,4 +1,5 @@
 import { ListFilter, Plus, X } from 'lucide-react'
+import { rollupResultKind } from '@shared/filterRecords'
 import {
   isRelativeDay,
   isRelativeRange,
@@ -107,7 +108,7 @@ export function FilterPopover({
   )
 }
 
-function FilterRuleRow({
+export function FilterRuleRow({
   rule,
   fields,
   onPatch,
@@ -117,10 +118,11 @@ function FilterRuleRow({
   fields: Field[]
   onPatch: (patch: Partial<FilterRule>) => void
   onRemove: () => void
-}): React.JSX.Element | null {
+}): React.JSX.Element {
+  // Unset when the field was deleted, or became a type the rule can't compare
+  // with. The row stays, for a field to be picked again or the rule removed.
   const field = fields.find((f) => f.id === rule.fieldId)
-  if (!field) return null
-  const operators = operatorsFor(field)
+  const operators = field ? operatorsFor(field) : []
   const operator = operators.find((op) => op.value === rule.operator) ?? operators[0]
 
   const fieldItems = Object.fromEntries(
@@ -141,7 +143,7 @@ function FilterRuleRow({
     <div className="flex items-start gap-1.5">
       <Select
         items={fieldItems}
-        value={field.id}
+        value={field?.id ?? ''}
         onValueChange={(fieldId) => {
           const next = fields.find((f) => f.id === fieldId)
           if (!next) return
@@ -149,7 +151,7 @@ function FilterRuleRow({
         }}
       >
         <SelectTrigger size="sm" className="w-32 shrink-0">
-          <SelectValue />
+          <SelectValue placeholder="Field…" />
         </SelectTrigger>
         <SelectContent>
           {fields.map((f) => {
@@ -164,36 +166,44 @@ function FilterRuleRow({
         </SelectContent>
       </Select>
 
-      <Select
-        items={operatorItems}
-        value={operator.value}
-        onValueChange={(op) => {
-          const next = op as FilterOperator
-          onPatch({ operator: next, value: valueForOperator(next, rule.value) })
-        }}
-      >
-        <SelectTrigger size="sm" className="w-36 shrink-0">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {operators.map((op) => (
-            <SelectItem key={op.value} value={op.value}>
-              {op.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      {field ? (
+        <>
+          <Select
+            items={operatorItems}
+            value={operator.value}
+            onValueChange={(op) => {
+              const next = op as FilterOperator
+              onPatch({ operator: next, value: valueForOperator(next, rule.value) })
+            }}
+          >
+            <SelectTrigger size="sm" className="w-36 shrink-0">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {operators.map((op) => (
+                <SelectItem key={op.value} value={op.value}>
+                  {op.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
-      <div className="min-w-0 flex-1">
-        {operator.needsValue && (
-          <FilterValueInput
-            field={field}
-            operator={operator.value}
-            value={rule.value}
-            onChange={(value) => onPatch({ value })}
-          />
-        )}
-      </div>
+          <div className="min-w-0 flex-1">
+            {operator.needsValue && (
+              <FilterValueInput
+                field={field}
+                operator={operator.value}
+                value={rule.value}
+                onChange={(value) => onPatch({ value })}
+              />
+            )}
+          </div>
+        </>
+      ) : (
+        <p className="min-w-0 flex-1 self-center text-xs text-destructive">
+          The field this used was deleted or changed.
+        </p>
+      )}
 
       <Button
         variant="ghost"
@@ -283,7 +293,6 @@ function FilterValueInput({
         <DayFilterValue value={value} onChange={onChange} />
       )
     case 'number':
-    case 'rollup':
       return (
         <Input
           type="number"
@@ -293,6 +302,50 @@ function FilterValueInput({
           onChange={(e) => onChange(e.target.value)}
         />
       )
+    case 'rollup': {
+      const kind = rollupResultKind(field)
+      if (kind === 'date') {
+        return operator === 'within' ? (
+          <Select
+            items={RELATIVE_RANGES}
+            value={isRelativeRange(value) ? value : ''}
+            onValueChange={(v) => onChange(v)}
+          >
+            <SelectTrigger size="sm" className="w-full">
+              <SelectValue placeholder="Period…" />
+            </SelectTrigger>
+            <SelectContent>
+              {Object.entries(RELATIVE_RANGES).map(([range, label]) => (
+                <SelectItem key={range} value={range}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : (
+          <DayFilterValue value={value} onChange={onChange} />
+        )
+      }
+      if (kind === 'text') {
+        return (
+          <Input
+            className="h-8 text-sm"
+            placeholder="Value"
+            value={typeof value === 'string' ? value : ''}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        )
+      }
+      return (
+        <Input
+          type="number"
+          className="h-8 text-sm"
+          placeholder="Value"
+          value={typeof value === 'string' || typeof value === 'number' ? String(value) : ''}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      )
+    }
     case 'rating':
       return (
         <Input

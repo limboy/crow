@@ -15,7 +15,7 @@ import ProjectPage from './pages/ProjectPage'
 const hasFiles = (e: React.DragEvent): boolean => Array.from(e.dataTransfer.types).includes('Files')
 
 function AppShell(): React.JSX.Element {
-  const { addDroppedPaths, standalone, sidebarOpen, toggleSidebar } = useWorkspace()
+  const { addDroppedPaths, standalone, sidebarOpen, switchingPath, toggleSidebar } = useWorkspace()
   const toggleShortcut = isMac ? '⌘\\' : 'Ctrl+\\'
 
   const onDragOver = (e: React.DragEvent): void => {
@@ -43,7 +43,9 @@ function AppShell(): React.JSX.Element {
       className="relative flex h-full min-h-0 bg-background"
     >
       <WorkspaceSidebar />
-      <div className="h-full min-h-0 min-w-0 flex-1">
+      {/* Out of reach while the window switches documents: anything typed into
+          the old one now would have nowhere to go once the new one arrives. */}
+      <div className="h-full min-h-0 min-w-0 flex-1" inert={switchingPath !== null}>
         <ErrorBoundary message="Something went wrong in this window.">
           <Routes>
             <Route path="/" element={<WelcomePage />} />

@@ -234,3 +234,58 @@ test('lookups and rollups read the linked records', async () => {
   assert.match(await failure('add-field', path, 'X', 'rollup', '--through', 'Tasks', '--aggregate', 'sum', '--field', 'Title', ...p), /needs a number field/)
   assert.match(await failure('add-field', path, 'X', 'lookup', '--through', 'Owner', '--field', 'Total', ...t), /can't show/)
 })
+
+test('date ranges and date formulas are queried like the app filters them', async () => {
+  const { path, t, titles } = await dated()
+  const where = (query) => titles('--where', query)
+  await crow('delete-records', path, '--where', {}, '--yes', ...t)
+  await crow('add-record', path, [
+    { Title: 'span', Due: '2026-12-01/2026-12-31', Hours: 2 },
+    { Title: 'day', Due: '2026-12-02', Hours: 1 },
+    { Title: 'none' }
+  ], ...t)
+  await crow('add-field', path, 'Next', 'formula', '--formula', 'IF({Due}, DATEADD(DATESTART({Due}), 1, "day"), 7)', ...t)
+  assert.deepEqual(await where({ Due: { is: '2026-12-15' } }), ['span'])
+  assert.deepEqual(await where({ Due: { isNot: '2026-12-15' } }), ['day', 'none'])
+  assert.deepEqual(await where({ Due: { gte: '2026-12-15' } }), ['span'])
+  assert.deepEqual(await where({ Due: { is: '2026-12-31T10:00' } }), ['span'])
+  assert.deepEqual(await where({ Due: { gt: '2026-12-01' } }), ['day'])
+  assert.deepEqual(await where({ Due: { lte: '2026-12-01' } }), ['span'])
+  assert.deepEqual(await where({ Next: { gte: '2026-12-03' } }), ['day'])
+  assert.deepEqual(await where({ Next: { is: '2026-12-02' } }), ['span'])
+  assert.deepEqual(await where({ Next: { gt: 5 } }), ['none'])
+  assert.match(await failure('list-records', path, ...t, '--where', { Next: { gt: 'soon' } }), /a number or a date/)
+})
+
+test('records are linked by the name a formula gives them', async () => {
+  const { path } = await tasks()
+  const t = ['--table', 'Tasks']
+  await crow('create-table', path, 'Staff', '--fields', [
+    { name: 'Full', type: 'formula', formula: '{First} & "!"' },
+    { name: 'First', type: 'text' }
+  ])
+  await crow('add-record', path, [{ First: 'Ada' }, { First: 'Alan' }], '--table', 'Staff')
+  await crow('add-field', path, 'Lead', 'relation', '--link-table', 'Staff', ...t)
+  const { created } = await crow('add-record', path, { Title: 'x', Lead: 'Ada!' }, ...t)
+  assert.deepEqual(created[0].values.Lead, ['Ada!'])
+  const { records } = await crow('list-records', path, ...t, '--where', { Lead: 'Ada!' })
+  assert.deepEqual(records.map((r) => r.values.Title), ['x'])
+})
+
+test('a rollup filter is checked against the field it filters by', async () => {
+  const { path, t } = await dated()
+  const p = ['--table', 'People']
+  await crow('add-field', path, 'Tags', 'multiSelect', '--choices', 'Urgent,Later', ...t)
+  await crow('add-field', path, 'Billed', 'checkbox', ...t)
+  await crow('update-records', path, '--where', { Owner: 'Ada' }, '--set', { Tags: ['Urgent'] }, ...t)
+  await crow('update-records', path, '--where', { Title: 'now' }, '--set', { Billed: true }, ...t)
+  const add = (name, rule) => ['add-field', path, name, 'rollup', '--through', 'Tasks', '--filter', [rule], ...p]
+  await crow(...add('Urgent', { field: 'Tags', value: 'Urgent' }))
+  await crow(...add('Unbilled', { field: 'Billed', operator: 'is', value: false }))
+  const { records } = await crow('list-records', path, ...p)
+  const counts = Object.fromEntries(records.map((r) => [r.values.Name, [r.values.Urgent, r.values.Unbilled]]))
+  assert.deepEqual([counts.Ada, counts.Grace], [[2, 1], [0, 1]])
+  assert.match(await failure(...add('X', { field: 'Tags', operator: 'is', value: 'Urgent' })), /doesn't work on "Tags"/)
+  assert.match(await failure(...add('X', { field: 'Title', operator: 'contains' })), /needs a "value"/)
+  assert.match(await failure(...add('X', { field: 'Due', operator: 'lt', value: 'soon' })), /compared with a date/)
+})

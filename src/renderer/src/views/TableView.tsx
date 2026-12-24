@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Plus, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react'
 import type { Field, Table, RecordRow, View } from '@shared/types'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,14 +19,23 @@ import { FieldDialog } from '@/components/FieldDialog'
 import { SummaryBar } from '@/components/SummaryBar'
 import { useViewFind, ViewFindControl } from '@/components/ViewFind'
 import { BulkEditPopover } from '@/components/toolbar/BulkEditPopover'
+import { ColorPopover } from '@/components/toolbar/ColorPopover'
 import { FieldsPopover } from '@/components/toolbar/FieldsPopover'
 import { FilterPopover } from '@/components/toolbar/FilterPopover'
 import { SortPopover } from '@/components/toolbar/SortPopover'
 import { GroupSelect } from '@/components/toolbar/GroupSelect'
 import { RowHeightSelect } from '@/components/toolbar/RowHeightSelect'
-import { applyFilters, applySorts, groupRecords, type RecordGroup } from '@/lib/derive'
+import { applyFilters, applySorts, groupRecords, recordColors, type RecordGroup } from '@/lib/derive'
 import { changeField } from '@/lib/convert'
-import { fieldTypeInfo, isComputedField, isEmptyValue } from '@/lib/fields'
+import {
+  canNameRecords,
+  fieldTypeInfo,
+  isComputedField,
+  isEmptyValue,
+  orderedFields,
+  ROW_TINT_CLASSES,
+  STICKY_ROW_TINT_CLASSES
+} from '@/lib/fields'
 import * as ops from '@/lib/ops'
 import { useToday } from '@/lib/today'
 import { useProjectTables } from '@/lib/relations'
@@ -76,7 +86,8 @@ interface RowLayout {
 function layOutRows(
   groups: RecordGroup[] | null,
   records: RecordRow[],
-  rowHeight: number
+  rowHeight: number,
+  collapsedGroups: Set<string>
 ): RowLayout {
   const items: VirtualRow[] = []
   const indexByRecordId = new Map<string, number>()
@@ -93,7 +104,9 @@ function layOutRows(
     for (const group of groups) {
       items.push({ kind: 'group', key: group.key, group, top, height: GROUP_HEADER_HEIGHT })
       top += GROUP_HEADER_HEIGHT
-      for (const record of group.records) pushRecord(record)
+      if (!collapsedGroups.has(group.key)) {
+        for (const record of group.records) pushRecord(record)
+      }
     }
   } else {
     for (const record of records) pushRecord(record)
@@ -132,9 +145,11 @@ export function TableView({
   // linked records, which live in a sibling table.
   const tables = useProjectTables()
   const today = useToday()
-  const [fieldDialog, setFieldDialog] = useState<{ field?: Field; insertIndex?: number } | null>(
-    null
-  )
+  const [fieldDialog, setFieldDialog] = useState<{
+    field?: Field
+    insertIndex?: number
+    insertViewIndex?: number
+  } | null>(null)
   const [deleteFieldTarget, setDeleteFieldTarget] = useState<Field | null>(null)
   const [selectedCell, setSelectedCell] = useState<CellAddress | null>(null)
   const [editingCell, setEditingCell] = useState<EditingCell | null>(null)
@@ -181,16 +196,24 @@ export function TableView({
   // are tied to the data and the view's configuration — not to selecting a
   // cell, typing, or scrolling, which would otherwise re-sort thousands of
   // records on every keystroke.
+  const viewFields = useMemo(
+    () => orderedFields(table.fields, config.fieldOrder),
+    [table.fields, config.fieldOrder]
+  )
   const visibleFields = useMemo(
-    () => table.fields.filter((f) => !config.hiddenFieldIds.includes(f.id)),
-    [table.fields, config.hiddenFieldIds]
+    () => viewFields.filter((f) => !config.hiddenFieldIds.includes(f.id)),
+    [viewFields, config.hiddenFieldIds]
   )
   const groupField = table.fields.find((f) => f.id === config.groupByFieldId)
+  const collapsedGroups = useMemo(
+    () => new Set(config.collapsedGroups ?? []),
+    [config.collapsedGroups]
+  )
 
   const derived = useMemo(
     () =>
       applySorts(
-        applyFilters(table.records, config.filters, table.fields, config.filterMatch, today),
+        applyFilters(table.records, config.filters, table.fields, config.filterMatch, today, tables),
         config.sorts,
         table.fields,
         tables
@@ -205,8 +228,11 @@ export function TableView({
     [derived, groupField, tables]
   )
   const displayedRecords = useMemo(
-    () => (groups ? groups.flatMap((group) => group.records) : derived),
-    [groups, derived]
+    () =>
+      groups
+        ? groups.flatMap((group) => (collapsedGroups.has(group.key) ? [] : group.records))
+        : derived,
+    [groups, collapsedGroups, derived]
   )
   const displayedRecordIds = useMemo(
     () => displayedRecords.map((record) => record.id),
@@ -223,8 +249,8 @@ export function TableView({
   const [scrollTop, setScrollTop] = useState(0)
   const [viewportHeight, setViewportHeight] = useState(0)
   const rows = useMemo(
-    () => layOutRows(groups, derived, heightInfo.px),
-    [groups, derived, heightInfo.px]
+    () => layOutRows(groups, derived, heightInfo.px, collapsedGroups),
+    [groups, derived, heightInfo.px, collapsedGroups]
   )
 
   useLayoutEffect(() => {
@@ -465,11 +491,14 @@ export function TableView({
     }
   }, [displayedRecords, selectedCell, visibleFields])
 
-  const selectedVisibleCount = derived.reduce(
+  // Counted over the rows on screen, which leaves out the ones in collapsed
+  // groups as well as the ones a filter hides.
+  const selectedVisibleCount = displayedRecords.reduce(
     (count, r) => (selectedRowIds.has(r.id) ? count + 1 : count),
     0
   )
-  const allVisibleSelected = derived.length > 0 && selectedVisibleCount === derived.length
+  const allVisibleSelected =
+    displayedRecords.length > 0 && selectedVisibleCount === displayedRecords.length
   const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected
 
   const toggleRowSelected = (recordId: string, checked: boolean, extend = false): void => {
@@ -489,15 +518,15 @@ export function TableView({
     rowSelectionAnchorRef.current = null
     setSelectedRowIds((prev) => {
       const next = new Set(prev)
-      derived.forEach((r) => (checked ? next.add(r.id) : next.delete(r.id)))
+      displayedRecords.forEach((r) => (checked ? next.add(r.id) : next.delete(r.id)))
       return next
     })
   }
 
-  /** The checked rows on screen. Ones a filter has since hidden stay checked,
-   *  but nothing acts on rows that can't be seen. */
+  /** The checked rows on screen. Ones since hidden by a filter or a collapsed
+   *  group stay checked, but nothing acts on rows that can't be seen. */
   const visibleSelectedIds = (): string[] =>
-    derived.filter((r) => selectedRowIds.has(r.id)).map((r) => r.id)
+    displayedRecords.filter((r) => selectedRowIds.has(r.id)).map((r) => r.id)
   const hiddenSelectedCount = selectedRowIds.size - selectedVisibleCount
 
   const deleteSelectedRows = async (): Promise<void> => {
@@ -519,7 +548,17 @@ export function TableView({
   /** Saves the field dialog, checking first if a new type would lose values. */
   const submitField = async (field: Field): Promise<void> => {
     if (!fieldDialog?.field) {
-      update((p) => ops.addField(p, field, fieldDialog?.insertIndex))
+      const insertIndex = fieldDialog?.insertIndex
+      const insertViewIndex = fieldDialog?.insertViewIndex
+      update((p) => {
+        const added = ops.addField(p, field, insertIndex)
+        if (!config.fieldOrder || insertViewIndex === undefined) return added
+        const nextOrder = orderedFields(p.fields, config.fieldOrder).map((f) => f.id)
+        nextOrder.splice(Math.max(0, Math.min(nextOrder.length, insertViewIndex)), 0, field.id)
+        return ops.patchView(added, view.id, (v) =>
+          v.type === 'table' ? { ...v, config: { ...v.config, fieldOrder: nextOrder } } : v
+        )
+      })
       return
     }
     const { lost } = changeField(table, field, tables)
@@ -633,7 +672,28 @@ export function TableView({
   }
 
   const moveFieldTo = (field: Field, target?: Field): (() => void) | undefined =>
-    target && (() => update((p) => ops.moveField(p, field.id, target.id)))
+    target && (() => update((p) => ops.moveViewField(p, view.id, field.id, target.id)))
+
+  const frozenCount = Math.min(config.frozenColumns ?? 1, visibleFields.length)
+  const stickyLefts: (number | undefined)[] = []
+  {
+    let offset = GUTTER_WIDTH
+    for (let i = 0; i < visibleFields.length; i++) {
+      if (i < frozenCount) {
+        stickyLefts.push(offset)
+        offset += columnWidth(visibleFields[i].id)
+      } else {
+        stickyLefts.push(undefined)
+      }
+    }
+  }
+
+  const toggleGroupCollapsed = (groupKey: string): void => {
+    const next = new Set(collapsedGroups)
+    if (next.has(groupKey)) next.delete(groupKey)
+    else next.add(groupKey)
+    patchConfig({ collapsedGroups: next.size > 0 ? [...next] : undefined })
+  }
 
   const groupableFields = table.fields.filter(
     (f) =>
@@ -642,11 +702,13 @@ export function TableView({
 
   const renderRecordRow = (record: RecordRow, number: number): React.JSX.Element => {
     const isSelected = selectedRowIds.has(record.id)
+    const colors = recordColors(record, config.colorRules, table.fields, today, tables)
     return (
       <tr
         key={record.id}
         className={cn(
           'group/row border-b transition-colors hover:bg-muted/40',
+          colors.row && !isSelected && ROW_TINT_CLASSES[colors.row],
           isSelected && 'bg-accent/40'
         )}
         onContextMenu={(e) => void openRowContextMenu(record)(e)}
@@ -654,11 +716,13 @@ export function TableView({
         <td
           className={cn(
             heightInfo.rowClass,
-            'sticky left-0 z-[1] w-11 min-w-11 border-b border-r bg-background text-center',
+            'sticky left-0 z-[2] w-11 min-w-11 border-b border-r text-center',
             heightInfo.lineClamp > 1 ? 'align-top pt-1.5' : 'align-middle',
             isSelected
-              ? 'bg-accent/40'
-              : 'group-hover/row:bg-[color-mix(in_oklch,var(--muted)_40%,var(--background))]'
+              ? 'bg-[color-mix(in_oklch,var(--accent)_40%,var(--background))]'
+              : colors.row
+                ? STICKY_ROW_TINT_CLASSES[colors.row]
+                : 'bg-background group-hover/row:bg-[color-mix(in_oklch,var(--muted)_40%,var(--background))]'
           )}
         >
           <span
@@ -703,6 +767,11 @@ export function TableView({
             update={update}
             heightInfo={heightInfo}
             width={columnWidth(field.id)}
+            stickyLeft={stickyLefts[columnIndex]}
+            isLastFrozen={frozenCount > 0 && columnIndex === frozenCount - 1}
+            rowColor={colors.row}
+            cellColor={colors.cells[field.id]}
+            rowSelected={isSelected}
             audioPlayback={
               field.type === 'audio'
                 ? {
@@ -755,9 +824,10 @@ export function TableView({
     <div className="flex h-full flex-col">
       <div className="flex h-10 shrink-0 items-center gap-1 border-b px-3">
         <FieldsPopover
-          fields={table.fields}
+          fields={viewFields}
           hiddenFieldIds={config.hiddenFieldIds}
           onChange={(hiddenFieldIds) => patchConfig({ hiddenFieldIds })}
+          onReorder={(fieldOrder) => patchConfig({ fieldOrder })}
         />
         <FilterPopover
           fields={table.fields}
@@ -774,7 +844,27 @@ export function TableView({
         <GroupSelect
           fields={groupableFields}
           value={config.groupByFieldId}
-          onChange={(groupByFieldId) => patchConfig({ groupByFieldId })}
+          onChange={(groupByFieldId) =>
+            patchConfig({ groupByFieldId, collapsedGroups: undefined })
+          }
+        >
+          {groups && groups.length > 0 && (
+            <>
+              <DropdownMenuItem
+                onClick={() => patchConfig({ collapsedGroups: groups.map((g) => g.key) })}
+              >
+                Collapse all groups
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => patchConfig({ collapsedGroups: undefined })}>
+                Expand all groups
+              </DropdownMenuItem>
+            </>
+          )}
+        </GroupSelect>
+        <ColorPopover
+          fields={table.fields}
+          rules={config.colorRules}
+          onChange={(colorRules) => patchConfig({ colorRules })}
         />
         <RowHeightSelect
           value={config.rowHeight}
@@ -787,7 +877,7 @@ export function TableView({
                 className="text-xs text-muted-foreground"
                 title={
                   hiddenSelectedCount > 0
-                    ? 'Rows hidden by the filter stay as they are.'
+                    ? 'Rows hidden by a filter or a collapsed group stay as they are.'
                     : undefined
                 }
               >
@@ -833,7 +923,7 @@ export function TableView({
         <table ref={tableRef} className="min-w-full table-fixed border-separate border-spacing-0 text-sm">
           <thead className="sticky top-0 z-10 bg-background">
             <tr>
-              <th className="sticky left-0 z-20 h-8 w-11 min-w-11 border-b border-r bg-background">
+              <th className="sticky left-0 z-30 h-8 w-11 min-w-11 border-b border-r bg-background">
                 {derived.length > 0 && (
                   <div className="flex h-full items-center justify-center">
                     <Checkbox
@@ -849,6 +939,9 @@ export function TableView({
                   key={field.id}
                   field={field}
                   width={columnWidth(field.id)}
+                  stickyLeft={stickyLefts[columnIndex]}
+                  isLastFrozen={frozenCount > 0 && columnIndex === frozenCount - 1}
+                  frozen={frozenCount > 0}
                   playback={config.audioPlayback?.[field.id]}
                   onPlaybackChange={(playback) =>
                     patchConfig({
@@ -858,13 +951,21 @@ export function TableView({
                   onEdit={() => setFieldDialog({ field })}
                   onInsert={(offset) =>
                     setFieldDialog({
-                      insertIndex: table.fields.findIndex((f) => f.id === field.id) + offset
+                      insertIndex: table.fields.findIndex((f) => f.id === field.id) + offset,
+                      insertViewIndex: viewFields.findIndex((f) => f.id === field.id) + offset
                     })
                   }
-                  // Moves the field past its visible neighbour, so a hidden
-                  // column in between doesn't swallow the move.
+                  // Moves the field past its visible neighbour within this view's column order.
                   onMoveLeft={moveFieldTo(field, visibleFields[columnIndex - 1])}
                   onMoveRight={moveFieldTo(field, visibleFields[columnIndex + 1])}
+                  isTitle={table.fields[0]?.id === field.id}
+                  onUseAsTitle={
+                    canNameRecords(field.type)
+                      ? () => update((p) => ops.setTitleField(p, field.id))
+                      : undefined
+                  }
+                  onFreezeToHere={() => patchConfig({ frozenColumns: columnIndex + 1 })}
+                  onUnfreeze={() => patchConfig({ frozenColumns: 0 })}
                   onDelete={table.fields.length > 1 ? () => setDeleteFieldTarget(field) : undefined}
                   onResizeStart={startResize(field.id)}
                 />
@@ -897,6 +998,8 @@ export function TableView({
                 <GroupHeadingRow
                   key={`group:${row.key}`}
                   group={row.group}
+                  collapsed={collapsedGroups.has(row.key)}
+                  onToggle={() => toggleGroupCollapsed(row.key)}
                   colSpan={visibleFields.length + 2}
                 />
               ) : (
@@ -934,6 +1037,7 @@ export function TableView({
         summaries={config.summaries}
         columnWidth={columnWidth}
         gutterWidth={GUTTER_WIDTH}
+        frozenCount={frozenCount}
         onChange={(fieldId, key) =>
           patchConfig({ summaries: { ...config.summaries, [fieldId]: key } })
         }
@@ -945,6 +1049,7 @@ export function TableView({
         onOpenChange={(open) => !open && setFieldDialog(null)}
         field={fieldDialog?.field}
         siblings={table.fields}
+        sampleRecord={table.records[0]}
         onSubmit={(field) => void submitField(field)}
       />
 
@@ -986,15 +1091,26 @@ export function TableView({
  *  window is computed from has to know how tall this is without measuring it. */
 function GroupHeadingRow({
   group,
+  collapsed,
+  onToggle,
   colSpan
 }: {
   group: RecordGroup
+  collapsed: boolean
+  onToggle: () => void
   colSpan: number
 }): React.JSX.Element {
+  const Icon = collapsed ? ChevronRight : ChevronDown
   return (
     <tr className="border-b bg-muted/60">
-      <td colSpan={colSpan} className="h-8 border-b px-3">
-        <span className="flex items-center gap-2">
+      <td colSpan={colSpan} className="h-8 border-b p-0">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={!collapsed}
+          className="sticky left-0 inline-flex h-8 items-center gap-2 px-3 text-left hover:text-foreground"
+        >
+          <Icon className="size-3.5 shrink-0 text-muted-foreground" />
           {group.choice ? (
             <ChoiceBadge choice={group.choice} />
           ) : (
@@ -1003,7 +1119,7 @@ function GroupHeadingRow({
           <span className="text-xs tabular-nums text-muted-foreground">
             {group.records.length}
           </span>
-        </span>
+        </button>
       </td>
     </tr>
   )

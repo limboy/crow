@@ -27,6 +27,7 @@ export function SummaryBar({
   summaries,
   columnWidth,
   gutterWidth,
+  frozenCount = 0,
   onChange,
   scrollRef
 }: {
@@ -37,9 +38,22 @@ export function SummaryBar({
   columnWidth: (fieldId: string) => number
   /** Width of the table's row-number column, which the bar has to line up with. */
   gutterWidth: number
+  /** Number of leading columns pinned horizontally to match the table. */
+  frozenCount?: number
   onChange: (fieldId: string, key: SummaryKey) => void
   scrollRef: React.RefObject<HTMLDivElement | null>
 }): React.JSX.Element {
+  const stickyLefts: (number | undefined)[] = []
+  let offset = gutterWidth
+  for (let i = 0; i < fields.length; i++) {
+    if (i < frozenCount) {
+      stickyLefts.push(offset)
+      offset += columnWidth(fields[i].id)
+    } else {
+      stickyLefts.push(undefined)
+    }
+  }
+
   return (
     <div
       ref={scrollRef}
@@ -48,9 +62,9 @@ export function SummaryBar({
       <div className="flex min-w-full">
         <div
           style={{ width: gutterWidth, minWidth: gutterWidth }}
-          className="sticky left-0 z-[1] h-8 shrink-0 border-r bg-[color-mix(in_oklch,var(--muted)_40%,var(--background))]"
+          className="sticky left-0 z-[2] h-8 shrink-0 border-r bg-[color-mix(in_oklch,var(--muted)_40%,var(--background))]"
         />
-        {fields.map((field) => (
+        {fields.map((field, index) => (
           <SummaryCell
             key={field.id}
             field={field}
@@ -58,6 +72,8 @@ export function SummaryBar({
             tables={tables}
             value={summaries?.[field.id]}
             width={columnWidth(field.id)}
+            stickyLeft={stickyLefts[index]}
+            isLastFrozen={frozenCount > 0 && index === frozenCount - 1}
             onChange={(key) => onChange(field.id, key)}
           />
         ))}
@@ -74,6 +90,8 @@ function SummaryCell({
   tables,
   value,
   width,
+  stickyLeft,
+  isLastFrozen,
   onChange
 }: {
   field: Field
@@ -81,6 +99,8 @@ function SummaryCell({
   tables: Table[]
   value: SummaryKey | undefined
   width: number
+  stickyLeft?: number
+  isLastFrozen?: boolean
   onChange: (key: SummaryKey) => void
 }): React.JSX.Element {
   const active = summaryOption(field, value)
@@ -92,7 +112,20 @@ function SummaryCell({
   )
 
   return (
-    <div style={{ width, minWidth: width }} className="h-8 shrink-0 border-r">
+    <div
+      style={{
+        width,
+        minWidth: width,
+        ...(stickyLeft !== undefined ? { left: stickyLeft } : undefined)
+      }}
+      className={cn(
+        'h-8 shrink-0 border-r',
+        stickyLeft !== undefined &&
+          'sticky z-[1] bg-[color-mix(in_oklch,var(--muted)_40%,var(--background))]',
+        isLastFrozen &&
+          'shadow-[2px_0_4px_-2px_rgba(0,0,0,0.14)] dark:shadow-[2px_0_4px_-2px_rgba(0,0,0,0.45)]'
+      )}
+    >
       <DropdownMenu>
         <DropdownMenuTrigger
           render={

@@ -17,6 +17,7 @@ import {
 } from 'date-fns'
 import { CalendarDays, ChevronLeft, ChevronRight, Image as ImageIcon, Plus } from 'lucide-react'
 import {
+  type ChoiceColor,
   type Field,
   type ImageAspectRatio,
   type RecordRow,
@@ -40,13 +41,15 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { FieldDialog } from '@/components/FieldDialog'
 import { ValueDisplay } from '@/components/ValueDisplay'
+import { ColorPopover } from '@/components/toolbar/ColorPopover'
 import { FieldsPopover } from '@/components/toolbar/FieldsPopover'
 import { FilterPopover } from '@/components/toolbar/FilterPopover'
 import { GroupSelect } from '@/components/toolbar/GroupSelect'
 import { ImageFieldSelect } from '@/components/toolbar/ImageFieldSelect'
 import { SortPopover } from '@/components/toolbar/SortPopover'
-import { applyFilters, applySorts } from '@/lib/derive'
+import { applyFilters, applySorts, recordColors } from '@/lib/derive'
 import {
+  CARD_ACCENT_CLASSES,
   cellValue,
   coverImageUrl,
   dateFormatInfo,
@@ -55,7 +58,8 @@ import {
   fieldTypeInfo,
   isTimestampField,
   isCoverField,
-  isEmptyValue
+  isEmptyValue,
+  orderedFields
 } from '@/lib/fields'
 import { imageAspectRatioInfo } from '@/lib/imageAspect'
 import { useProjectTables } from '@/lib/relations'
@@ -122,7 +126,8 @@ export function CalendarView({
   const showHours = config.showHours ?? true
   const imageFields = table.fields.filter(isCoverField)
   const imageField = imageFields.find((field) => field.id === config.imageFieldId)
-  const cardFields = table.fields.filter(
+  const viewFields = orderedFields(table.fields, config.fieldOrder)
+  const cardFields = viewFields.filter(
     (field) =>
       !config.hiddenFieldIds.includes(field.id) &&
       field.id !== dateSource?.id &&
@@ -130,11 +135,18 @@ export function CalendarView({
   )
 
   const derived = applySorts(
-    applyFilters(table.records, config.filters, table.fields, config.filterMatch, today),
+    applyFilters(table.records, config.filters, table.fields, config.filterMatch, today, tables),
     config.sorts,
     table.fields,
     tables
   )
+  const eventColors = new Map<string, ChoiceColor>()
+  if (config.colorRules?.length) {
+    for (const r of derived) {
+      const c = recordColors(r, config.colorRules, table.fields, today, tables).row
+      if (c) eventColors.set(r.id, c)
+    }
+  }
 
   const patchConfig = (patch: Partial<CalendarViewType['config']>): void => {
     update((p) =>
@@ -223,11 +235,12 @@ export function CalendarView({
             // The date source and cover image are shown by the card's own
             // chrome rather than as detail rows, so listing them here would
             // offer a checkbox that changes nothing.
-            fields={table.fields.filter(
+            fields={viewFields.filter(
               (field) => field.id !== dateSource?.id && field.id !== imageField?.id
             )}
             hiddenFieldIds={config.hiddenFieldIds}
             onChange={(hiddenFieldIds) => patchConfig({ hiddenFieldIds })}
+            onReorder={(fieldOrder) => patchConfig({ fieldOrder })}
             lockedFieldId={table.fields[0]?.id}
           />
         )}
@@ -242,6 +255,12 @@ export function CalendarView({
           fields={table.fields}
           sorts={config.sorts}
           onChange={(sorts) => patchConfig({ sorts })}
+        />
+        <ColorPopover
+          fields={table.fields}
+          rules={config.colorRules}
+          allowCellTarget={false}
+          onChange={(colorRules) => patchConfig({ colorRules })}
         />
 
         <div className="ml-auto flex items-center gap-2">
@@ -288,6 +307,7 @@ export function CalendarView({
         mode={mode}
         showHours={showHours}
         records={derived}
+        eventColors={eventColors}
         titleField={table.fields[0]}
         dateSource={dateSource}
         cardFields={cardFields}
@@ -324,6 +344,7 @@ function CalendarGrid({
   mode,
   showHours,
   records: allRecords,
+  eventColors,
   titleField,
   dateSource,
   cardFields,
@@ -337,6 +358,7 @@ function CalendarGrid({
   mode: CalendarMode
   showHours: boolean
   records: RecordRow[]
+  eventColors: Map<string, ChoiceColor>
   titleField?: Field
   dateSource?: Field
   cardFields: Field[]
@@ -363,14 +385,37 @@ function CalendarGrid({
     return { start: anchorDate, end: anchorDate }
   })()
   const days = eachDayOfInterval(range)
+  const dayKeys = days.map((d) => format(d, 'yyyy-MM-dd'))
   const recordsByDay = new Map<string, CalendarRecord[]>()
 
   for (const record of allRecords) {
     const parts = dateSource && fieldDateParts(dateSource, cellValue(dateSource, record))
     if (!parts) continue
-    const records = recordsByDay.get(parts.date) ?? []
-    records.push({ record, time: parts.time, timeLabel: eventTimeLabel(dateSource, parts.time) })
-    recordsByDay.set(parts.date, records)
+    const accentColor = eventColors.get(record.id)
+    if (parts.endDate && parts.endDate > parts.date) {
+      // Multi-day range: place the event across every visible day it spans.
+      for (const dayKey of dayKeys) {
+        if (dayKey < parts.date || dayKey > parts.endDate) continue
+        const list = recordsByDay.get(dayKey) ?? []
+        const isFirst = dayKey === parts.date
+        list.push({
+          record,
+          accentColor,
+          time: undefined,
+          timeLabel: isFirst ? eventTimeLabel(dateSource, parts.time) : undefined
+        })
+        recordsByDay.set(dayKey, list)
+      }
+    } else {
+      const records = recordsByDay.get(parts.date) ?? []
+      records.push({
+        record,
+        accentColor,
+        time: parts.time,
+        timeLabel: eventTimeLabel(dateSource, parts.time)
+      })
+      recordsByDay.set(parts.date, records)
+    }
   }
 
   if (mode !== 'month' && showHours) {
@@ -406,6 +451,7 @@ function CalendarGrid({
 
 interface CalendarRecord {
   record: RecordRow
+  accentColor?: ChoiceColor
   /** `HH:mm`, used to place the record on the hourly agenda. */
   time?: string
   /** What the time chip reads, or absent when the source shows no time. */
@@ -569,6 +615,7 @@ function CalendarDayGrid({
                   <CalendarEventButton
                     key={record.record.id}
                     record={record.record}
+                    accentColor={record.accentColor}
                     timeLabel={record.timeLabel}
                     titleField={titleField}
                     cardFields={compactRange ? cardFields : undefined}
@@ -670,6 +717,7 @@ function HourAgenda({
                 <CalendarEventButton
                   key={item.record.id}
                   record={item.record}
+                  accentColor={item.accentColor}
                   titleField={titleField}
                   onOpenRecord={onOpenRecord}
                 />
@@ -874,7 +922,10 @@ function TimedEventButton({
   return (
     <button
       type="button"
-      className="absolute overflow-hidden rounded-md border bg-secondary px-1.5 py-1 text-left text-secondary-foreground shadow-xs hover:bg-secondary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className={cn(
+        'absolute overflow-hidden rounded-md border bg-secondary px-1.5 py-1 text-left text-secondary-foreground shadow-xs hover:bg-secondary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        item.accentColor && CARD_ACCENT_CLASSES[item.accentColor]
+      )}
       style={{
         top: (minute / 60) * HOUR_HEIGHT + 1,
         height: Math.min(HOUR_HEIGHT - 2, HOUR_HEIGHT * 24 - (minute / 60) * HOUR_HEIGHT - 2),
@@ -907,6 +958,7 @@ function CurrentTimeLine(): React.JSX.Element {
 
 function CalendarEventButton({
   record,
+  accentColor,
   timeLabel,
   titleField,
   cardFields,
@@ -915,6 +967,7 @@ function CalendarEventButton({
   onOpenRecord
 }: {
   record: RecordRow
+  accentColor?: ChoiceColor
   timeLabel?: string
   titleField?: Field
   cardFields?: Field[]
@@ -937,7 +990,10 @@ function CalendarEventButton({
       <div
         role="button"
         tabIndex={0}
-        className="shrink-0 overflow-hidden rounded-md border bg-card text-left shadow-xs outline-none transition-shadow hover:shadow-sm focus-visible:ring-2 focus-visible:ring-ring"
+        className={cn(
+          'shrink-0 overflow-hidden rounded-md border bg-card text-left shadow-xs outline-none transition-shadow hover:shadow-sm focus-visible:ring-2 focus-visible:ring-ring',
+          accentColor && CARD_ACCENT_CLASSES[accentColor]
+        )}
         onClick={() => onOpenRecord(record.id)}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return
@@ -998,7 +1054,10 @@ function CalendarEventButton({
     <Button
       variant="secondary"
       size="xs"
-      className="w-full shrink-0 justify-start"
+      className={cn(
+        'w-full shrink-0 justify-start',
+        accentColor && CARD_ACCENT_CLASSES[accentColor]
+      )}
       onClick={() => onOpenRecord(record.id)}
     >
       <span className="truncate">{title || 'Untitled'}</span>
@@ -1045,6 +1104,7 @@ function MoreEventsPopover({
             <CalendarEventButton
               key={item.record.id}
               record={item.record}
+              accentColor={item.accentColor}
               timeLabel={item.timeLabel}
               titleField={titleField}
               onOpenRecord={onOpenRecord}

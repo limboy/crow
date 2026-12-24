@@ -41,7 +41,7 @@ import { KanbanView } from '@/views/KanbanView'
 import { GalleryView } from '@/views/GalleryView'
 import { CalendarView } from '@/views/CalendarView'
 import { DashboardView } from '@/views/DashboardView'
-import { shownTables } from '@/lib/fields'
+import { orderedFields, shownTables } from '@/lib/fields'
 import * as ops from '@/lib/ops'
 import { detectDelimiter, parseDelimited, serializeDelimited } from '@/lib/csv'
 import { csvRows, tableFromCsv } from '@/lib/csvTable'
@@ -65,6 +65,7 @@ import {
 } from '@/lib/queries'
 import { renameCachedProject, retrySave } from '@/lib/saving'
 import { isMac } from '@/lib/format'
+import { useToday } from '@/lib/today'
 import { useVideoPosterBackfill } from '@/lib/videoPoster'
 import { cn, isTextEntry } from '@/lib/utils'
 
@@ -133,10 +134,11 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
 
   // A table/view id left over from another project (or one deleted elsewhere)
   // simply falls back to the first, so the page always has something to show.
-  // Lookups and rollups are worked out here, once for every view. What gets
-  // edited is still the project underneath.
+  // Lookups, rollups and formulas are worked out here, once for every view.
+  // What gets edited is still the project underneath.
+  const today = useToday()
   const stored = project?.tables
-  const tables = useMemo(() => shownTables(stored ?? []), [stored])
+  const tables = useMemo(() => shownTables(stored ?? [], today), [stored, today])
   const activeTable = tables.find((t) => t.id === activeTableId) ?? tables[0]
   const activeView =
     activeTable?.views.find((v) => v.id === activeViewIds[activeTable.id]) ?? activeTable?.views[0]
@@ -575,7 +577,11 @@ function ViewTabs({
    * settings, so a Kanban or Gallery exports as sensibly as a grid does.
    */
   const exportCsv = async (view: View): Promise<void> => {
-    const fields = table.fields.filter((f) => !view.config.hiddenFieldIds.includes(f.id))
+    const ordered =
+      view.type === 'dashboard'
+        ? table.fields
+        : orderedFields(table.fields, view.config.fieldOrder)
+    const fields = ordered.filter((f) => !view.config.hiddenFieldIds.includes(f.id))
     const records = applySorts(
       applyFilters(table.records, view.config.filters, table.fields, view.config.filterMatch),
       view.config.sorts,

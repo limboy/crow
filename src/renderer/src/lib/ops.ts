@@ -11,7 +11,7 @@ import {
 } from '@shared/types'
 import { patchTable, reconcileTableRelations } from '@shared/tables'
 import { parseCellText } from './cellText'
-import { linkedRecordIds, nextChoiceColor } from './fields'
+import { linkedRecordIds, nextChoiceColor, orderedFields } from './fields'
 
 export { deleteField, deleteTable, patchTable } from '@shared/tables'
 
@@ -383,7 +383,43 @@ export function moveField(table: Table, fieldId: string, targetFieldId: string):
   return { ...table, fields }
 }
 
-// --- Clipboard --------------------------------------------------------------
+/** Makes a field the one its records are called by, wherever they're shown by
+ *  name: that's the table's first. Columns stay where they are in every view,
+ *  including those that had been following the table's own order. */
+export function setTitleField(table: Table, fieldId: string): Table {
+  const moved = moveField(table, fieldId, table.fields[0]?.id ?? '')
+  if (moved === table) return table
+  const order = table.fields.map((f) => f.id)
+  return {
+    ...moved,
+    views: table.views.map((view): View =>
+      view.type === 'dashboard' || view.config.fieldOrder?.length
+        ? view
+        : ({ ...view, config: { ...view.config, fieldOrder: order } } as View)
+    )
+  }
+}
+
+/** Moves `fieldId` to where `targetFieldId` sits inside one view's own
+ *  `fieldOrder`, leaving other views and `table.fields` untouched. */
+export function moveViewField(
+  table: Table,
+  viewId: string,
+  fieldId: string,
+  targetFieldId: string
+): Table {
+  return patchView(table, viewId, (view) => {
+    if (view.type === 'dashboard') return view
+    const order = orderedFields(table.fields, view.config.fieldOrder).map((f) => f.id)
+    const from = order.indexOf(fieldId)
+    const to = order.indexOf(targetFieldId)
+    if (from === -1 || to === -1 || from === to) return view
+    const next = [...order]
+    const [moved] = next.splice(from, 1)
+    next.splice(to, 0, moved)
+    return { ...view, config: { ...view.config, fieldOrder: next } }
+  })
+}
 
 /** Compares two cell values, so a paste that changes nothing doesn't leave a
  *  step in the undo history. Multi-value cells are arrays rebuilt on every

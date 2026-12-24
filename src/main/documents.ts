@@ -436,7 +436,9 @@ async function convertOldFile(path: string, dialogParent: BrowserWindow | null):
 }
 
 /** Validates, converts if legacy, reads, and ensures a unique project id for
- *  a `.crow` document on disk. */
+ *  a `.crow` document on disk. The id is registered before this resolves, so
+ *  that a copy of the same document being opened at the same moment can't be
+ *  given it too; a caller that then doesn't open it has to unregister it. */
 async function prepareDocument(
   input: string,
   dialogParent: BrowserWindow | null
@@ -453,6 +455,7 @@ async function prepareDocument(
       project = remapAssetUrls(project, project.id, randomUUID())
       await writeProjectAt(path, project)
     }
+    registerProjectDir(project.id, path)
     return { path, project }
   } catch (err) {
     await showMessage(dialogParent, 'error', `Couldn't open “${basename(path)}”.`, err)
@@ -490,7 +493,10 @@ function bindWindowLifecycle(win: BrowserWindow): void {
   })
 }
 
+/** Documents on their way into a window of their own, by path. */
 const opening = new Map<string, Promise<void>>()
+/** Documents a window is on its way to switching to, by path. */
+const switching = new Map<string, Promise<void>>()
 
 export function openDocument(input: string): Promise<void> {
   const path = normalizeDocumentPath(input)
@@ -499,7 +505,12 @@ export function openDocument(input: string): Promise<void> {
   // the middle of them would otherwise take it for a copy of itself.
   const underway = opening.get(path)
   if (underway) return underway
-  const run = openDocumentAt(path).finally(() => opening.delete(path))
+  const run = (async () => {
+    // If a window is switching to it, that's the window to bring forward. No
+    // other switch can start while this one is listed in `opening`.
+    await switching.get(path)
+    await openDocumentAt(path)
+  })().finally(() => opening.delete(path))
   opening.set(path, run)
   return run
 }
@@ -516,7 +527,6 @@ async function openDocumentAt(path: string): Promise<void> {
 
   const { project, path: resolvedPath } = prepared
   const id = project.id
-  registerProjectDir(id, resolvedPath)
   const win = createWindow(`/project/${id}?standalone=1`)
   const doc: Doc = { id, path: resolvedPath, win, closing: false, allowClose: false }
   docs.set(id, doc)
@@ -550,9 +560,27 @@ async function switchDocumentNow(
   if (win.isDestroyed()) return { status: 'cancelled' }
   const path = normalizeDocumentPath(input)
 
-  // Wait if this path is already mid-open from Finder or File → Open….
-  const underway = opening.get(path)
-  if (underway) await underway
+  // Wait while this path is mid-open from Finder or File → Open…, or another
+  // window is switching to it.
+  for (;;) {
+    const underway = opening.get(path) ?? switching.get(path)
+    if (!underway) break
+    await underway.catch(() => {})
+  }
+  const run = switchDocumentTo(win, path)
+  const settled = run.then(
+    () => {},
+    () => {}
+  )
+  switching.set(path, settled)
+  try {
+    return await run
+  } finally {
+    switching.delete(path)
+  }
+}
+
+async function switchDocumentTo(win: BrowserWindow, path: string): Promise<SwitchDocumentResult> {
   if (win.isDestroyed()) return { status: 'cancelled' }
 
   const existing = docForPath(path)
@@ -566,28 +594,27 @@ async function switchDocumentNow(
 
   const current = docForWindow(win)
   if (current?.closing) return { status: 'cancelled' }
-  let currentOutcome: Settled | null = null
-  if (current) {
-    currentOutcome = await settle(current)
-    if (currentOutcome === 'cancelled' || win.isDestroyed()) return { status: 'cancelled' }
-  }
 
   // Prepare while `current` is still registered so a duplicate `.crow` copy
   // sharing `current.id` gets a fresh id and never collides in renderer cache.
   const prepared = await prepareDocument(path, win)
   if (!prepared) return { status: 'error' }
-  if (win.isDestroyed()) return { status: 'cancelled' }
+  const { project, path: resolvedPath } = prepared
+  const id = project.id
 
+  // Only now that the new document is ready is the old one settled: it can be
+  // edited for as long as it's on screen, and loading may take a while.
+  if (!(await letGo(current, win))) {
+    unregisterProjectDir(id)
+    return { status: 'cancelled' }
+  }
+  // Nothing may be awaited from here on, or an edit could slip in between.
   if (current) {
     unwatchDocument(current)
     docs.delete(current.id)
     unregisterProjectDir(current.id)
-    if (currentOutcome === 'saved') await sweep(current)
   }
 
-  const { project, path: resolvedPath } = prepared
-  const id = project.id
-  registerProjectDir(id, resolvedPath)
   const doc: Doc = { id, path: resolvedPath, win, closing: false, allowClose: false }
   docs.set(id, doc)
   bindWindowLifecycle(win)
@@ -599,6 +626,21 @@ async function switchDocumentNow(
   watchDocument(doc)
   addRecent(resolvedPath)
   return { status: 'switched', id, path: resolvedPath }
+}
+
+/** Gets the document `win` is about to switch away from onto disk and tidied
+ *  up. Resolves false if the window has to stay on it after all. */
+async function letGo(current: Doc | undefined, win: BrowserWindow): Promise<boolean> {
+  if (current) {
+    const outcome = await settle(current)
+    if (outcome === 'cancelled') return false
+    if (outcome === 'saved') {
+      await sweep(current)
+      // Once more, for an edit made while that was going on.
+      if ((await settle(current)) === 'cancelled') return false
+    }
+  }
+  return !win.isDestroyed()
 }
 
 export function getDocumentPath(id: string): string | null {

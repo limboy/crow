@@ -125,7 +125,7 @@ unique within the table works. Only the **project** id is constrained by the
 | `number` | JSON number (a numeric string is treated as empty) |
 | `select` | the **choice id** (not its name) |
 | `multiSelect` | array of choice ids |
-| `date` | `"YYYY-MM-DD"` (all day) or `"YYYY-MM-DDTHH:mm"` (local wall-clock time, no timezone) |
+| `date` | `"YYYY-MM-DD"` (all day), `"YYYY-MM-DDTHH:mm"` (local wall-clock time), or an ISO-8601 range `"<start>/<end>"` when `dateRange: true` |
 | `checkbox` | `true`; anything else counts as unchecked |
 | `url` | string |
 | `image` | an `app-image:///<projectId>/<file>` url, or any external `http(s)` url |
@@ -138,6 +138,7 @@ unique within the table works. Only the **project** id is constrained by the
 | `lastModifiedTime` | *nothing* — read from the record's own `updatedAt`, falling back to `createdAt` |
 | `lookup` | *nothing* — worked out from the linked records |
 | `rollup` | *nothing* — worked out from the linked records |
+| `formula` | *nothing* — evaluated per record from `field.formula` |
 
 A `lookup` or `rollup` field reads the records its table links to, as described
 by its `linked` object. Neither ever appears in a record's `values`:
@@ -145,8 +146,14 @@ by its `linked` object. Neither ever appears in a record's `values`:
 | Key | Meaning |
 | --- | --- |
 | `relationFieldId` | A `relation` field of the same table: the link to read through |
-| `fieldId` | A field of the linked table. For a `lookup`, any but a file field or another `lookup`/`rollup`; for a `rollup`, a `number` or `rating` field, and not needed when it counts |
-| `aggregate` | `rollup` only: `count` (the default), `sum`, `average`, `min` or `max` |
+| `fieldId` | A field of the linked table. For a `lookup` (or `unique`/`join` rollup), any but a file field or another `lookup`/`rollup`; for arithmetic rollups (`sum`, `average`, `min`, `max`), a `number`, `rating` or numeric `formula` field; for `earliest`/`latest`, a `date`, timestamp or date `formula` field; unused by `count` |
+| `aggregate` | `rollup` only: `count` (the default), `sum`, `average`, `min`, `max`, `unique`, `join`, `earliest` or `latest` |
+| `filters` | Optional `FilterRule[]` evaluated against the linked table's records before aggregating or looking up. A rule without the value it needs, or whose operator doesn't apply, is ignored; if a rule's `fieldId` isn't in the linked table (the field was deleted or changed type), the lookup or rollup is empty |
+| `filterMatch` | `all` (default) or `any`, combining `filters` |
+
+`number`, numeric `rollup` and numeric `formula` fields may carry an optional `numberFormat`: `{ style: "decimal" | "currency" | "percent" | "progress", precision?, currency?, thousands?, progressMax? }`. `date` fields may also carry `dateFormat` and `dateRange: true`.
+
+A `formula` field carries `formula` (an expression string using `{Field Name}` references, with `}` and `\` in a name escaped as `\}` and `\\`, standard operators, and built-in logic/math/text/date functions such as `IF`, `SUM`, `ROUND`, `CONCAT`, `TODAY`, `DAYS`, `DATEADD`). Formula fields are read-only and never stored in `record.values`.
 
 If either field it names is gone, the field shows nothing.
 
@@ -332,6 +339,10 @@ it. A table with no views opens on an empty state, so include at least one. Each
 | Config key | Views | Notes |
 | --- | --- | --- |
 | `hiddenFieldIds` | all | Required (use `[]`). Field ids to hide. |
+| `fieldOrder` | table, kanban, gallery, calendar | Optional per-view column/field order (array of field ids); fields omitted fall back to `table.fields` order. |
+| `frozenColumns` | table | Number of leading visible data columns pinned horizontally (default `1`; `0` unfreezes). |
+| `collapsedGroups` | table | Group keys currently collapsed when grouped. |
+| `colorRules` | table, kanban, gallery, calendar | Optional conditional formatting rules `{ id, color, target: "row" \| "cell", fieldId?, filters, filterMatch }[]`. |
 | `filters` | table | `{ id, fieldId, operator, value? }`. Operators: `contains`, `notContains`, `is`, `isNot`, `isEmpty`, `isNotEmpty`, `gt`, `lt`, `gte`, `lte`, `within`, `isAnyOf`, `isNoneOf` — a rule whose operator doesn't apply to the field's type is ignored. `value` holds a choice id for `select`/`multiSelect`, or a `YYYY-MM-DD` string for dates (dates are compared by day, so an `is` rule includes timed records on that day). A date can also be `today`, `tomorrow` or `yesterday`. `within` applies to dates and takes `thisWeek`, `nextWeek`, `lastWeek` (weeks start on Monday), `thisMonth`, `nextMonth`, `lastMonth`, `thisYear`, `next7Days`, `next30Days`, `last7Days` or `last30Days`. `isAnyOf` and `isNoneOf` apply to `select`/`multiSelect` and take an array of choice ids. |
 | `sorts` | table | `{ fieldId, direction }` with `direction` of `asc` or `desc`. Applied in order; empty values always sink to the bottom. |
 | `groupByFieldId` | table, kanban | Kanban wants a `select` field — without one the board has nothing to lay out. |

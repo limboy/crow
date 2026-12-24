@@ -1,22 +1,25 @@
 import { memo, useMemo, useState } from 'react'
 import { Image as ImageIcon, Plus } from 'lucide-react'
-import type { Field, ImageAspectRatio, Table, RecordRow, View } from '@shared/types'
+import type { ChoiceColor, Field, ImageAspectRatio, Table, RecordRow, View } from '@shared/types'
 import { Button } from '@/components/ui/button'
 import { FieldDialog } from '@/components/FieldDialog'
 import { ValueDisplay } from '@/components/ValueDisplay'
 import { getFindCardState, useViewFind, ViewFindControl } from '@/components/ViewFind'
+import { ColorPopover } from '@/components/toolbar/ColorPopover'
 import { FieldsPopover } from '@/components/toolbar/FieldsPopover'
 import { FilterPopover } from '@/components/toolbar/FilterPopover'
 import { ImageFieldSelect } from '@/components/toolbar/ImageFieldSelect'
 import { SortPopover } from '@/components/toolbar/SortPopover'
-import { applyFilters, applySorts } from '@/lib/derive'
+import { applyFilters, applySorts, recordColors } from '@/lib/derive'
 import {
+  CARD_ACCENT_CLASSES,
   cellValue,
   coverImageUrl,
   displayValue,
   fieldTypeInfo,
   isCoverField,
-  isEmptyValue
+  isEmptyValue,
+  orderedFields
 } from '@/lib/fields'
 import { imageAspectRatioInfo } from '@/lib/imageAspect'
 import { useProjectTables } from '@/lib/relations'
@@ -60,21 +63,34 @@ export function GalleryView({
   // opening a record or typing in find doesn't filter and sort all over again
   // — and so the cards get the same props, and don't render again either.
   const coverFieldId = coverField?.id
+  const viewFields = useMemo(
+    () => orderedFields(table.fields, config.fieldOrder),
+    [table.fields, config.fieldOrder]
+  )
   const cardFields = useMemo(
     () =>
-      table.fields.filter((f) => !config.hiddenFieldIds.includes(f.id) && f.id !== coverFieldId),
-    [table.fields, config.hiddenFieldIds, coverFieldId]
+      viewFields.filter((f) => !config.hiddenFieldIds.includes(f.id) && f.id !== coverFieldId),
+    [viewFields, config.hiddenFieldIds, coverFieldId]
   )
   const derived = useMemo(
     () =>
       applySorts(
-        applyFilters(table.records, config.filters, table.fields, config.filterMatch, today),
+        applyFilters(table.records, config.filters, table.fields, config.filterMatch, today, tables),
         config.sorts,
         table.fields,
         tables
       ),
     [table.records, table.fields, config.filters, config.filterMatch, config.sorts, tables, today]
   )
+  const cardColors = useMemo(() => {
+    const map = new Map<string, ChoiceColor>()
+    if (!config.colorRules?.length) return map
+    for (const r of derived) {
+      const c = recordColors(r, config.colorRules, table.fields, today, tables).row
+      if (c) map.set(r.id, c)
+    }
+    return map
+  }, [derived, config.colorRules, table.fields, today, tables])
   const find = useViewFind(derived, cardFields, tables)
   const activeRecordId = find.matches[find.currentIndex]?.recordId
   const activeIndex = useMemo(
@@ -113,9 +129,10 @@ export function GalleryView({
           </Button>
         )}
         <FieldsPopover
-          fields={table.fields}
+          fields={viewFields}
           hiddenFieldIds={config.hiddenFieldIds}
           onChange={(hiddenFieldIds) => patchConfig({ hiddenFieldIds })}
+          onReorder={(fieldOrder) => patchConfig({ fieldOrder })}
           lockedFieldId={table.fields[0]?.id}
         />
         <FilterPopover
@@ -129,6 +146,12 @@ export function GalleryView({
           fields={table.fields}
           sorts={config.sorts}
           onChange={(sorts) => patchConfig({ sorts })}
+        />
+        <ColorPopover
+          fields={table.fields}
+          rules={config.colorRules}
+          allowCellTarget={false}
+          onChange={(colorRules) => patchConfig({ colorRules })}
         />
         <ViewFindControl find={find} className="ml-auto" />
       </div>
@@ -148,6 +171,7 @@ export function GalleryView({
                 title={
                   titleField ? displayValue(titleField, cellValue(titleField, record), tables) : ''
                 }
+                accentColor={cardColors.get(record.id)}
                 matched={found.matched}
                 active={found.active}
                 onOpen={onOpenRecord}
@@ -199,6 +223,7 @@ const GalleryCard = memo(function GalleryCard({
   cardFields,
   titleField,
   title,
+  accentColor,
   matched,
   active,
   onOpen
@@ -209,6 +234,7 @@ const GalleryCard = memo(function GalleryCard({
   cardFields: Field[]
   titleField?: Field
   title: string
+  accentColor?: ChoiceColor
   /** Whether find matches something on the card, and whether it's on it now. */
   matched: boolean
   active: boolean
@@ -229,6 +255,7 @@ const GalleryCard = memo(function GalleryCard({
       data-find-active={active ? 'true' : undefined}
       className={cn(
         'overflow-hidden rounded-lg border bg-card shadow-xs transition-shadow hover:shadow-md',
+        accentColor && CARD_ACCENT_CLASSES[accentColor],
         // Cards otherwise stretch to their grid row, which is as tall as the
         // New record tile. A card that is nothing but its cover has no body to
         // absorb that, so it would end in a strip of blank card — let it stop

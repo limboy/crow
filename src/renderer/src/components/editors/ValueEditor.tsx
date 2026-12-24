@@ -8,6 +8,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { choiceById, choicesByIds, displayValue, linkedRecords, recordLabel } from '@/lib/fields'
 import { useProjectTables, useRecordActions, useRelationTable } from '@/lib/relations'
+import { ValueDisplay } from '@/components/ValueDisplay'
 import { ChoiceBadge } from '@/components/ChoiceBadge'
 import { RatingStars } from '@/components/RatingStars'
 import { RecordBadge, RecordLink } from '@/components/RecordBadge'
@@ -128,14 +129,19 @@ export function ValueEditor({
           />
         </div>
       )
-    // Not the user's to change: shown as plain text with no control.
+    // Not the user's to change: shown as read-only display with no control.
     case 'createdTime':
     case 'lastModifiedTime':
     case 'lookup':
     case 'rollup':
+    case 'formula':
       return (
         <div className="flex min-h-9 items-center text-sm text-muted-foreground">
-          {displayValue(field, value) || '—'}
+          {displayValue(field, value) ? (
+            <ValueDisplay field={field} value={value} lineClamp={4} />
+          ) : (
+            '—'
+          )}
         </div>
       )
   }
@@ -158,12 +164,21 @@ function DateValueEditor({
         render={
           <Button variant="outline" className="w-full justify-start font-normal">
             <CalendarIcon data-slot="icon" className="text-muted-foreground" />
-            {text || <span className="text-muted-foreground">Pick a date</span>}
+            {text || (
+              <span className="text-muted-foreground">
+                {field.dateRange ? 'Pick a date range' : 'Pick a date'}
+              </span>
+            )}
           </Button>
         }
       />
       <PopoverContent className="w-auto p-0" align="start">
-        <DateEditor value={value} onChange={onChange} onDone={() => setOpen(false)} />
+        <DateEditor
+          value={value}
+          range={field.dateRange}
+          onChange={onChange}
+          onDone={() => setOpen(false)}
+        />
       </PopoverContent>
     </Popover>
   )

@@ -1,5 +1,13 @@
+import { rollupResultKind } from '@shared/filterRecords'
 import type { Field, RecordRow, SummaryKey, Table } from '@shared/types'
-import { cellValue, displayValue, fieldDateParts, isEmptyValue } from './fields'
+import {
+  cellValue,
+  displayValue,
+  fieldDateParts,
+  formatLocalDate,
+  formatNumberValue,
+  isEmptyValue
+} from './fields'
 
 export interface SummaryOption {
   key: SummaryKey
@@ -41,8 +49,14 @@ export function summaryOptions(field: Field): SummaryOption[] {
   switch (field.type) {
     case 'number':
     case 'rating':
-    case 'rollup':
+    case 'formula':
       return [...BASIC_SUMMARIES, ...NUMBER_SUMMARIES]
+    case 'rollup': {
+      const kind = rollupResultKind(field)
+      if (kind === 'number') return [...BASIC_SUMMARIES, ...NUMBER_SUMMARIES]
+      if (kind === 'date') return [...BASIC_SUMMARIES, ...DATE_SUMMARIES]
+      return BASIC_SUMMARIES
+    }
     case 'date':
     case 'createdTime':
     case 'lastModifiedTime':
@@ -57,8 +71,11 @@ export function summaryOption(field: Field, key: SummaryKey | undefined): Summar
   return summaryOptions(field).find((o) => o.key === key)
 }
 
-function formatNumber(value: number): string {
+function formatNumber(value: number, field?: Field): string {
   if (!Number.isFinite(value)) return '—'
+  if (field?.numberFormat && field.numberFormat.style !== 'progress') {
+    return formatNumberValue(value, field.numberFormat)
+  }
   return value.toLocaleString(undefined, { maximumFractionDigits: 2 })
 }
 
@@ -75,23 +92,32 @@ export function numberValues(field: Field, records: RecordRow[]): number[] {
     .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
 }
 
-/** Date cells use ISO local date/date-time strings and timestamps use ISO
- *  instants, so either way plain string order is chronological order. */
-function dateValues(field: Field, records: RecordRow[]): string[] {
-  return records
-    .map((r) => cellValue(field, r))
-    .filter((v): v is string => typeof v === 'string' && !isEmptyValue(field, v))
-    .sort()
+/** Extracts sorted start/end boundary day strings across date cells, including
+ *  both endpoints of date ranges. */
+function dateBounds(field: Field, records: RecordRow[]): { earliest: string; latest: string } | undefined {
+  let earliest: string | undefined
+  let latest: string | undefined
+  for (const r of records) {
+    const val = cellValue(field, r)
+    if (isEmptyValue(field, val)) continue
+    const parts = fieldDateParts(field, val)
+    if (!parts) continue
+    const start = parts.time ? `${parts.date}T${parts.time}` : parts.date
+    const end = parts.endDate
+      ? parts.endTime
+        ? `${parts.endDate}T${parts.endTime}`
+        : parts.endDate
+      : start
+    if (earliest === undefined || start < earliest) earliest = start
+    if (latest === undefined || end > latest) latest = end
+  }
+  return earliest && latest ? { earliest, latest } : undefined
 }
 
-/** Whole days apart, counted between the local calendar days the two values
- *  fall on — a timestamp's own ISO text is in UTC and can name another day. */
-function daysBetween(field: Field, from: string, to: string): number | undefined {
-  const startDay = fieldDateParts(field, from)?.date
-  const endDay = fieldDateParts(field, to)?.date
-  if (!startDay || !endDay) return undefined
-  const start = new Date(`${startDay}T00:00:00`).getTime()
-  const end = new Date(`${endDay}T00:00:00`).getTime()
+/** Whole days apart between two local `YYYY-MM-DD...` strings. */
+function daysBetween(from: string, to: string): number | undefined {
+  const start = new Date(`${from.slice(0, 10)}T00:00:00`).getTime()
+  const end = new Date(`${to.slice(0, 10)}T00:00:00`).getTime()
   if (Number.isNaN(start) || Number.isNaN(end)) return undefined
   return Math.round((end - start) / 86_400_000)
 }
@@ -145,32 +171,39 @@ export function summaryValue(
       if (numbers.length === 0) return '—'
       switch (key) {
         case 'sum':
-          return formatNumber(numbers.reduce((a, b) => a + b, 0))
+          return formatNumber(numbers.reduce((a, b) => a + b, 0), field)
         case 'average':
-          return formatNumber(numbers.reduce((a, b) => a + b, 0) / numbers.length)
+          return formatNumber(numbers.reduce((a, b) => a + b, 0) / numbers.length, field)
         case 'median': {
           const sorted = [...numbers].sort((a, b) => a - b)
           const mid = Math.floor(sorted.length / 2)
           return formatNumber(
-            sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid]
+            sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid],
+            field
           )
         }
         case 'min':
-          return formatNumber(Math.min(...numbers))
+          return formatNumber(Math.min(...numbers), field)
         case 'max':
-          return formatNumber(Math.max(...numbers))
+          return formatNumber(Math.max(...numbers), field)
         default:
-          return formatNumber(Math.max(...numbers) - Math.min(...numbers))
+          return formatNumber(Math.max(...numbers) - Math.min(...numbers), field)
       }
     }
     case 'earliest':
     case 'latest':
     case 'dateRange': {
-      const dates = dateValues(field, records)
-      if (dates.length === 0) return '—'
-      if (key === 'earliest') return displayValue(field, dates[0])
-      if (key === 'latest') return displayValue(field, dates[dates.length - 1])
-      const days = daysBetween(field, dates[0], dates[dates.length - 1])
+      const bounds = dateBounds(field, records)
+      if (!bounds) return '—'
+      if (key === 'earliest') {
+        const [d, t] = bounds.earliest.split('T')
+        return formatLocalDate(d, t, field.dateFormat)
+      }
+      if (key === 'latest') {
+        const [d, t] = bounds.latest.split('T')
+        return formatLocalDate(d, t, field.dateFormat)
+      }
+      const days = daysBetween(bounds.earliest, bounds.latest)
       if (days === undefined) return '—'
       return `${days.toLocaleString()} ${days === 1 ? 'day' : 'days'}`
     }

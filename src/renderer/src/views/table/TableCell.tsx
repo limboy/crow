@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Maximize2 } from 'lucide-react'
-import type { Field, RecordRow } from '@shared/types'
+import type { ChoiceColor, Field, RecordRow } from '@shared/types'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Popover, PopoverContent } from '@/components/ui/popover'
 import type { AudioPlayback } from '@/components/AudioPlayer'
@@ -14,7 +14,13 @@ import { ImageEditor } from '@/components/editors/ImageEditor'
 import { RelationEditor } from '@/components/editors/RelationEditor'
 import { SelectEditor } from '@/components/editors/SelectEditor'
 import { VideoEditor } from '@/components/editors/VideoEditor'
-import { cellValue, isComputedField } from '@/lib/fields'
+import {
+  CELL_TINT_CLASSES,
+  cellValue,
+  isComputedField,
+  STICKY_CELL_TINT_CLASSES,
+  STICKY_ROW_TINT_CLASSES
+} from '@/lib/fields'
 import * as ops from '@/lib/ops'
 import type { TableUpdater } from '@/lib/queries'
 import type { RowHeightInfo } from '@/lib/rowHeight'
@@ -31,6 +37,11 @@ export function TableCell({
   update,
   heightInfo,
   width,
+  stickyLeft,
+  isLastFrozen,
+  rowColor,
+  cellColor,
+  rowSelected,
   audioPlayback,
   selected,
   editing,
@@ -48,6 +59,11 @@ export function TableCell({
   update: TableUpdater
   heightInfo: RowHeightInfo
   width: number
+  stickyLeft?: number
+  isLastFrozen?: boolean
+  rowColor?: ChoiceColor
+  cellColor?: ChoiceColor
+  rowSelected?: boolean
   audioPlayback?: AudioPlayback
   selected: boolean
   editing: boolean
@@ -73,14 +89,32 @@ export function TableCell({
     cellRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [editing, selected])
 
+  const isFrozen = stickyLeft !== undefined
+
   return (
     <td
       ref={cellRef}
-      style={{ width, minWidth: width, maxWidth: width }}
+      style={{
+        width,
+        minWidth: width,
+        maxWidth: width,
+        ...(isFrozen ? { left: stickyLeft } : undefined)
+      }}
       data-find-active={findState.active ? 'true' : undefined}
       className={cn(
         heightInfo.rowClass,
-        'relative border-b border-r p-0',
+        'border-b border-r p-0',
+        isFrozen ? 'sticky z-[1]' : 'relative',
+        isFrozen &&
+          (rowSelected
+            ? 'bg-[color-mix(in_oklch,var(--accent)_40%,var(--background))]'
+            : rowColor
+              ? STICKY_ROW_TINT_CLASSES[rowColor]
+              : 'bg-background group-hover/row:bg-[color-mix(in_oklch,var(--muted)_40%,var(--background))]'),
+        isLastFrozen &&
+          'shadow-[2px_0_4px_-2px_rgba(0,0,0,0.14)] dark:shadow-[2px_0_4px_-2px_rgba(0,0,0,0.45)]',
+        cellColor &&
+          (isFrozen ? STICKY_CELL_TINT_CLASSES : CELL_TINT_CLASSES)[cellColor],
         findState.matched && 'bg-find-match-background',
         findState.active && 'ring-4 ring-inset ring-find-highlight'
       )}
@@ -293,7 +327,12 @@ function CellContent({
           anchor={anchorRef}
         >
           {field.type === 'date' ? (
-            <DateEditor value={value} onChange={onChange} onDone={() => onCommit()} />
+            <DateEditor
+              value={value}
+              range={field.dateRange}
+              onChange={onChange}
+              onDone={() => onCommit()}
+            />
           ) : field.type === 'image' ? (
             <ImageEditor projectId={projectId} value={value} onChange={onChange} />
           ) : field.type === 'audio' ? (

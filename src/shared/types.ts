@@ -16,6 +16,21 @@ export type FieldType =
   | 'lastModifiedTime'
   | 'lookup'
   | 'rollup'
+  | 'formula'
+
+export type NumberFormatStyle = 'decimal' | 'currency' | 'percent' | 'progress'
+
+export interface NumberFormat {
+  style: NumberFormatStyle
+  /** Fixed decimal places (0–6); unset uses natural precision. */
+  precision?: number
+  /** Currency symbol for `currency` style, e.g. `$`, `¥`, `€`, `£`. Defaults to `$`. */
+  currency?: string
+  /** Show thousands separators (default true). */
+  thousands?: boolean
+  /** Upper bound for `progress` style (default 100). */
+  progressMax?: number
+}
 
 /** How a `createdTime`/`lastModifiedTime` field renders its timestamp. The
  *  zoned forms append the computer's current UTC offset, e.g. `(GMT+8)`. */
@@ -56,9 +71,18 @@ export interface RelationOptions {
   inverseFieldId: string
 }
 
-/** What a `rollup` field makes of the linked records: how many there are, or
- *  one number out of a number field of theirs. */
-export type RollupAggregate = 'count' | 'sum' | 'average' | 'min' | 'max'
+/** What a `rollup` field makes of the linked records: counts, arithmetic on a
+ *  number/rating/formula field, distinct count, joined text, or earliest/latest date. */
+export type RollupAggregate =
+  | 'count'
+  | 'sum'
+  | 'average'
+  | 'min'
+  | 'max'
+  | 'unique'
+  | 'join'
+  | 'earliest'
+  | 'latest'
 
 /** What a `lookup` or `rollup` field reads, and through which link. */
 export interface LinkedOptions {
@@ -68,6 +92,9 @@ export interface LinkedOptions {
   fieldId?: string
   /** Only on a `rollup`; unset counts. */
   aggregate?: RollupAggregate
+  /** Optional filter rules applied to the linked table's records before lookup/rollup. */
+  filters?: FilterRule[]
+  filterMatch?: FilterMatch
 }
 
 export interface Field {
@@ -81,9 +108,15 @@ export interface Field {
   relation?: RelationOptions
   /** Only on `lookup` and `rollup` fields. See shared/linkedValues.ts. */
   linked?: LinkedOptions
-  /** Only on `createdTime`/`lastModifiedTime` fields: how the timestamp
-   *  renders; unset shows `yyyy/MM/dd`. */
+  /** How a `date`, `createdTime`, `lastModifiedTime`, or date-producing `formula`
+   *  field renders its date/timestamp. */
   dateFormat?: DateFormat
+  /** Only on `date` fields: when true, cells may store a start/end date range. */
+  dateRange?: boolean
+  /** How a `number`, numeric `rollup`, or numeric `formula` field displays values. */
+  numberFormat?: NumberFormat
+  /** Only on `formula` fields: the expression evaluated per record. */
+  formula?: string
 }
 
 /** Ceiling on one attachment imported by drag-and-drop. That path carries the
@@ -204,9 +237,28 @@ export interface ViewRules {
   sorts: SortRule[]
 }
 
+export type ColorRuleTarget = 'row' | 'cell'
+
+/** Conditional highlighting rule evaluated per record using standard filter rules. */
+export interface ColorRule {
+  id: string
+  color: ChoiceColor
+  target: ColorRuleTarget
+  /** Column to highlight when `target === 'cell'`. */
+  fieldId?: string
+  filters: FilterRule[]
+  filterMatch: FilterMatch
+}
+
 export interface TableViewConfig extends ViewRules {
   hiddenFieldIds: string[]
+  /** Per-view column order (field ids); unset or missing fields fall back to `table.fields`. */
+  fieldOrder?: string[]
+  /** Number of leading visible data columns pinned horizontally; unset defaults to 1. */
+  frozenColumns?: number
   groupByFieldId?: string
+  /** Group keys currently collapsed in grouped table view. */
+  collapsedGroups?: string[]
   rowHeight?: RowHeight
   /** Column width in pixels per field id; unset falls back to the default width. */
   columnWidths?: Record<string, number>
@@ -214,6 +266,8 @@ export interface TableViewConfig extends ViewRules {
   summaries?: Record<string, SummaryKey>
   /** Playlist behavior per audio field; unset auto-plays in order without repeating. */
   audioPlayback?: Record<string, AudioPlaybackConfig>
+  /** Conditional row/cell coloring rules evaluated in order. */
+  colorRules?: ColorRule[]
 }
 
 /** Aspect ratio (width:height) for a card's featured image, in Kanban,
@@ -223,24 +277,30 @@ export type ImageAspectRatio = '3:5' | '1:1' | '5:3'
 export interface KanbanViewConfig extends ViewRules {
   groupByFieldId?: string
   hiddenFieldIds: string[]
+  fieldOrder?: string[]
   imageFieldId?: string
   imageAspectRatio?: ImageAspectRatio
+  colorRules?: ColorRule[]
 }
 
 export interface GalleryViewConfig extends ViewRules {
   coverFieldId?: string
   hiddenFieldIds: string[]
+  fieldOrder?: string[]
   imageAspectRatio?: ImageAspectRatio
+  colorRules?: ColorRule[]
 }
 
 export interface CalendarViewConfig extends ViewRules {
   dateFieldId?: string
   hiddenFieldIds: string[]
+  fieldOrder?: string[]
   mode?: 'month' | 'week' | 'day'
   /** Use the hourly agenda in Week mode; false uses the compact per-day list. */
   showHours?: boolean
   imageFieldId?: string
   imageAspectRatio?: ImageAspectRatio
+  colorRules?: ColorRule[]
 }
 
 /** What a chart plots: how a bucket of records becomes one number. `count`

@@ -11,12 +11,13 @@ import {
   type DragStartEvent
 } from '@dnd-kit/core'
 import { CircleChevronDown, Image as ImageIcon, Plus, SquareKanban } from 'lucide-react'
-import type { Field, ImageAspectRatio, Table, RecordRow, View } from '@shared/types'
+import type { ChoiceColor, Field, ImageAspectRatio, Table, RecordRow, View } from '@shared/types'
 import { Button } from '@/components/ui/button'
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area'
 import { ChoiceBadge } from '@/components/ChoiceBadge'
 import { ValueDisplay } from '@/components/ValueDisplay'
 import { FieldDialog } from '@/components/FieldDialog'
+import { ColorPopover } from '@/components/toolbar/ColorPopover'
 import { FieldsPopover } from '@/components/toolbar/FieldsPopover'
 import {
   getFindCardState,
@@ -32,16 +33,19 @@ import {
   applyFilters,
   applySorts,
   groupRecords,
+  recordColors,
   UNCATEGORIZED,
   type RecordGroup
 } from '@/lib/derive'
 import {
+  CARD_ACCENT_CLASSES,
   cellValue,
   coverImageUrl,
   displayValue,
   fieldTypeInfo,
   isCoverField,
-  isEmptyValue
+  isEmptyValue,
+  orderedFields
 } from '@/lib/fields'
 import { imageAspectRatioInfo } from '@/lib/imageAspect'
 import * as ops from '@/lib/ops'
@@ -93,13 +97,17 @@ export function KanbanView({
   // — and so the cards get the same props, and don't render again either.
   const imageFieldId = imageField?.id
   const groupFieldId = groupField?.id
+  const viewFields = useMemo(
+    () => orderedFields(table.fields, config.fieldOrder),
+    [table.fields, config.fieldOrder]
+  )
   const cardFields = useMemo(
     () =>
-      table.fields.filter(
+      viewFields.filter(
         (f) =>
           !config.hiddenFieldIds.includes(f.id) && f.id !== groupFieldId && f.id !== imageFieldId
       ),
-    [table.fields, config.hiddenFieldIds, groupFieldId, imageFieldId]
+    [viewFields, config.hiddenFieldIds, groupFieldId, imageFieldId]
   )
   /** What a card shows as text: its title, which is always the first field,
    *  and the fields listed under it. */
@@ -113,13 +121,22 @@ export function KanbanView({
   const derived = useMemo(
     () =>
       applySorts(
-        applyFilters(table.records, config.filters, table.fields, config.filterMatch, today),
+        applyFilters(table.records, config.filters, table.fields, config.filterMatch, today, tables),
         config.sorts,
         table.fields,
         tables
       ),
     [table.records, table.fields, config.filters, config.filterMatch, config.sorts, tables, today]
   )
+  const cardColors = useMemo(() => {
+    const map = new Map<string, ChoiceColor>()
+    if (!config.colorRules?.length) return map
+    for (const r of derived) {
+      const c = recordColors(r, config.colorRules, table.fields, today, tables).row
+      if (c) map.set(r.id, c)
+    }
+    return map
+  }, [derived, config.colorRules, table.fields, today, tables])
   const groups = useMemo(
     () => (groupField ? groupRecords(derived, groupField) : []),
     [derived, groupField]
@@ -201,6 +218,7 @@ export function KanbanView({
     <div className="flex h-full flex-col">
       <Toolbar
         table={table}
+        viewFields={viewFields}
         config={config}
         selectFields={selectFields}
         imageFields={imageFields}
@@ -218,6 +236,7 @@ export function KanbanView({
                 titleField={table.fields[0]}
                 imageField={imageField}
                 aspectRatio={config.imageAspectRatio}
+                cardColors={cardColors}
                 find={find}
                 findFields={findFields}
                 onOpenRecord={onOpenRecord}
@@ -243,6 +262,7 @@ export function KanbanView({
               title={cardTitle(table.fields[0], activeRecord, tables)}
               imageField={imageField}
               aspectRatio={config.imageAspectRatio}
+              accentColor={cardColors.get(activeRecord.id)}
               className="rotate-2 shadow-lg"
             />
           )}
@@ -254,6 +274,7 @@ export function KanbanView({
 
 function Toolbar({
   table,
+  viewFields,
   config,
   selectFields,
   imageFields,
@@ -261,6 +282,7 @@ function Toolbar({
   find
 }: {
   table: Table
+  viewFields?: Field[]
   config: KanbanViewType['config']
   selectFields: Field[]
   imageFields: Field[]
@@ -287,9 +309,10 @@ function Toolbar({
           />
         )}
         <FieldsPopover
-          fields={table.fields}
+          fields={viewFields ?? table.fields}
           hiddenFieldIds={config.hiddenFieldIds}
           onChange={(hiddenFieldIds) => patchConfig({ hiddenFieldIds })}
+          onReorder={(fieldOrder) => patchConfig({ fieldOrder })}
           lockedFieldId={table.fields[0]?.id}
         />
         <FilterPopover
@@ -304,6 +327,12 @@ function Toolbar({
           sorts={config.sorts}
           onChange={(sorts) => patchConfig({ sorts })}
         />
+        <ColorPopover
+          fields={table.fields}
+          rules={config.colorRules}
+          allowCellTarget={false}
+          onChange={(colorRules) => patchConfig({ colorRules })}
+        />
         <ViewFindControl find={find} className="ml-auto" />
       </div>
     </>
@@ -316,6 +345,7 @@ function KanbanColumn({
   titleField,
   imageField,
   aspectRatio,
+  cardColors,
   find,
   findFields,
   onOpenRecord,
@@ -326,6 +356,7 @@ function KanbanColumn({
   titleField?: Field
   imageField?: Field
   aspectRatio?: ImageAspectRatio
+  cardColors: Map<string, ChoiceColor>
   find: ViewFindController
   findFields: Field[]
   onOpenRecord: (recordId: string) => void
@@ -368,6 +399,7 @@ function KanbanColumn({
               title={cardTitle(titleField, record, tables)}
               imageField={imageField}
               aspectRatio={aspectRatio}
+              accentColor={cardColors.get(record.id)}
               matched={found.matched}
               active={found.active}
               onOpen={onOpenRecord}
@@ -394,6 +426,7 @@ interface KanbanCardProps {
   title: string
   imageField?: Field
   aspectRatio?: ImageAspectRatio
+  accentColor?: ChoiceColor
   /** Whether find matches something on the card, and whether it's on it now. */
   matched?: boolean
   active?: boolean
@@ -424,6 +457,7 @@ const KanbanCard = memo(function KanbanCard({
   title,
   imageField,
   aspectRatio,
+  accentColor,
   matched = false,
   active = false,
   onOpen,
@@ -442,6 +476,7 @@ const KanbanCard = memo(function KanbanCard({
       data-find-active={active ? 'true' : undefined}
       className={cn(
         'overflow-hidden rounded-md border bg-card shadow-xs transition-shadow hover:shadow-sm',
+        accentColor && CARD_ACCENT_CLASSES[accentColor],
         matched && 'ring-4 ring-find-match',
         active && 'ring-find-highlight',
         className

@@ -1,4 +1,6 @@
 import type {
+  ChoiceColor,
+  ColorRule,
   Field,
   FilterMatch,
   FilterRule,
@@ -7,139 +9,18 @@ import type {
   SortRule,
   Table
 } from '@shared/types'
-import { isRelativeRange, localToday, resolveDay, resolveRange } from '@shared/relativeDates'
+import { hasFilterValue, matchesFilterRule, rollupResultKind } from '@shared/filterRecords'
+import { localToday } from '@shared/relativeDates'
 import {
   cellValue,
   choiceById,
   displayValue,
-  fieldDateParts,
   isEmptyValue,
-  linkedRecordIds,
   operatorsFor
 } from './fields'
 
 function fieldMap(fields: Field[]): Map<string, Field> {
   return new Map(fields.map((f) => [f.id, f]))
-}
-
-function matchesRule(record: RecordRow, rule: FilterRule, field: Field, today: string): boolean {
-  const value = cellValue(field, record)
-  const empty = isEmptyValue(field, value)
-
-  switch (rule.operator) {
-    case 'isEmpty':
-      return empty
-    case 'isNotEmpty':
-      return !empty
-  }
-
-  if (field.type === 'checkbox') {
-    return rule.operator === 'is' ? value === true : value !== true
-  }
-
-  // Remaining operators need a comparison value; an unset rule matches everything.
-  const target = rule.value
-  if (!hasFilterValue(rule)) return true
-
-  if (rule.operator === 'isAnyOf' || rule.operator === 'isNoneOf') {
-    const wanted: unknown[] = Array.isArray(target) ? target : [target]
-    const held: unknown[] = Array.isArray(value) ? value : [value]
-    return held.some((id) => wanted.includes(id)) === (rule.operator === 'isAnyOf')
-  }
-
-  switch (field.type) {
-    case 'select': {
-      const match = value === target
-      return rule.operator === 'is' ? match : !match
-    }
-    case 'multiSelect': {
-      const has = Array.isArray(value) && value.includes(target)
-      return rule.operator === 'contains' ? has : !has
-    }
-    // Matched by linked record id, so filtering never has to look into the
-    // other table.
-    case 'relation': {
-      const has = linkedRecordIds(value).includes(String(target))
-      return rule.operator === 'contains' ? has : !has
-    }
-    case 'number':
-    case 'rating':
-    case 'rollup': {
-      if (typeof value !== 'number') return false
-      const num = Number(target)
-      if (Number.isNaN(num)) return true
-      switch (rule.operator) {
-        case 'is':
-          return value === num
-        case 'isNot':
-          return value !== num
-        case 'gt':
-          return value > num
-        case 'lt':
-          return value < num
-        case 'gte':
-          return value >= num
-        case 'lte':
-          return value <= num
-        default:
-          return true
-      }
-    }
-    case 'date':
-    case 'createdTime':
-    case 'lastModifiedTime': {
-      // Created/modified stamps are absolute instants, so they're compared as
-      // the local day and time they land on — the same shape a `date` cell
-      // stores, and the shape the filter's date input produces.
-      const parts = fieldDateParts(field, value)
-      if (!parts) return false
-      if (rule.operator === 'within') {
-        if (!isRelativeRange(target)) return true
-        const [first, last] = resolveRange(target, today)
-        return parts.date >= first && parts.date <= last
-      }
-      const day = resolveDay(String(target), today)
-      // The filter UI chooses a day, which takes in timed events on it as well
-      // as all-day values — so one at 10:00 isn't "after" its own day.
-      const local = parts.time && day.length > 10 ? `${parts.date}T${parts.time}` : parts.date
-      switch (rule.operator) {
-        case 'is':
-          return local === day
-        case 'gt':
-          return local > day
-        case 'lt':
-          return local < day
-        case 'gte':
-          return local >= day
-        case 'lte':
-          return local <= day
-        default:
-          return true
-      }
-    }
-    default: {
-      const text = displayValue(field, value).toLowerCase()
-      const needle = String(target).toLowerCase()
-      switch (rule.operator) {
-        case 'contains':
-          return text.includes(needle)
-        case 'notContains':
-          return !text.includes(needle)
-        case 'is':
-          return text === needle
-        case 'isNot':
-          return text !== needle
-        default:
-          return true
-      }
-    }
-  }
-}
-
-/** Whether a rule has been given something to compare with yet. */
-function hasFilterValue({ value }: FilterRule): boolean {
-  if (Array.isArray(value)) return value.length > 0
-  return value !== undefined && value !== null && value !== ''
 }
 
 /** `today` is what relative dates are counted from. A caller that holds on to
@@ -149,7 +30,8 @@ export function applyFilters(
   filters: FilterRule[],
   fields: Field[],
   match: FilterMatch = 'all',
-  today: string = localToday()
+  today: string = localToday(),
+  tables: Table[] = []
 ): RecordRow[] {
   if (filters.length === 0) return records
   const byId = fieldMap(fields)
@@ -161,12 +43,57 @@ export function applyFilters(
     return !operator.needsValue || hasFilterValue(rule)
   })
   if (valid.length === 0) return records
+  const textOf = (field: Field, record: RecordRow, all: Table[]): string =>
+    displayValue(field, cellValue(field, record), all)
   const recordMatches = (record: RecordRow): boolean => {
     const test = (rule: FilterRule): boolean =>
-      matchesRule(record, rule, byId.get(rule.fieldId)!, today)
+      matchesFilterRule(record, rule, byId.get(rule.fieldId)!, today, tables, textOf)
     return match === 'any' ? valid.some(test) : valid.every(test)
   }
   return records.filter(recordMatches)
+}
+
+export interface RecordColors {
+  row?: ChoiceColor
+  cells: Record<string, ChoiceColor>
+}
+
+/** Evaluates a view's conditional formatting rules for one record. First
+ *  matching rule wins for the row and for each individual cell. Rules with no
+ *  valid active filter conditions never fire so a freshly added empty rule
+ *  doesn't paint the entire table immediately. */
+export function recordColors(
+  record: RecordRow,
+  colorRules: ColorRule[] | undefined,
+  fields: Field[],
+  today: string = localToday(),
+  tables: Table[] = []
+): RecordColors {
+  const result: RecordColors = { cells: {} }
+  if (!colorRules || colorRules.length === 0) return result
+  const byId = fieldMap(fields)
+  const textOf = (field: Field, rec: RecordRow, all: Table[]): string =>
+    displayValue(field, cellValue(field, rec), all)
+
+  for (const rule of colorRules) {
+    if (rule.target === 'row' && result.row) continue
+    if (rule.target === 'cell' && (!rule.fieldId || result.cells[rule.fieldId])) continue
+    const valid = rule.filters.filter((f) => {
+      const field = byId.get(f.fieldId)
+      if (!field) return false
+      const op = operatorsFor(field).find((o) => o.value === f.operator)
+      if (!op) return false
+      return !op.needsValue || hasFilterValue(f)
+    })
+    if (valid.length === 0) continue
+    const test = (f: FilterRule): boolean =>
+      matchesFilterRule(record, f, byId.get(f.fieldId)!, today, tables, textOf)
+    const matched = rule.filterMatch === 'any' ? valid.some(test) : valid.every(test)
+    if (!matched) continue
+    if (rule.target === 'row') result.row = rule.color
+    else if (rule.fieldId) result.cells[rule.fieldId] = rule.color
+  }
+  return result
 }
 
 function compareValues(a: RecordRow, b: RecordRow, field: Field, tables: Table[]): number {
@@ -181,12 +108,20 @@ function compareValues(a: RecordRow, b: RecordRow, field: Field, tables: Table[]
   switch (field.type) {
     case 'number':
     case 'rating':
-    case 'rollup':
       return (va as number) - (vb as number)
+    case 'rollup': {
+      const kind = rollupResultKind(field)
+      if (kind === 'number') return (va as number) - (vb as number)
+      return String(va).localeCompare(String(vb))
+    }
+    case 'formula':
+      if (typeof va === 'number' && typeof vb === 'number') return va - vb
+      return displayValue(field, va, tables).localeCompare(displayValue(field, vb, tables))
     case 'checkbox':
       return (va === true ? 0 : 1) - (vb === true ? 0 : 1)
     // Both forms sort chronologically as plain strings: `date` cells are
-    // ISO-shaped local values, timestamps are ISO instants in UTC.
+    // ISO-shaped local values (including `start/end` ranges), timestamps are
+    // ISO instants in UTC.
     case 'date':
     case 'createdTime':
     case 'lastModifiedTime':

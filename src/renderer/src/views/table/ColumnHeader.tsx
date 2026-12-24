@@ -1,4 +1,4 @@
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, Pin, PinOff } from 'lucide-react'
 import type {
   AudioPlaybackConfig,
   AudioRepeatMode,
@@ -19,22 +19,35 @@ import {
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
 import { fieldTypeInfo } from '@/lib/fields'
+import { cn } from '@/lib/utils'
 
 /** A column's heading: the field's name, its menu, and the resize handle. */
 export function ColumnHeader({
   field,
   width,
+  stickyLeft,
+  isLastFrozen,
+  frozen,
   playback,
   onPlaybackChange,
   onEdit,
   onInsert,
   onMoveLeft,
   onMoveRight,
+  isTitle,
+  onUseAsTitle,
+  onFreezeToHere,
+  onUnfreeze,
   onDelete,
   onResizeStart
 }: {
   field: Field
   width: number
+  /** When set, pins this header column horizontally at `left: stickyLeft`. */
+  stickyLeft?: number
+  /** Marks the right edge of the frozen pane with a subtle divider shadow. */
+  isLastFrozen?: boolean
+  frozen?: boolean
   playback?: AudioPlaybackConfig
   onPlaybackChange: (playback: AudioPlaybackConfig) => void
   onEdit: () => void
@@ -43,6 +56,12 @@ export function ColumnHeader({
   /** Unset at the edge of the table, where there's nowhere to move to. */
   onMoveLeft?: () => void
   onMoveRight?: () => void
+  /** Whether records go by this field where they're shown by name. */
+  isTitle?: boolean
+  /** Unset for a field that can't name a record. */
+  onUseAsTitle?: () => void
+  onFreezeToHere?: () => void
+  onUnfreeze?: () => void
   /** Unset for a table's only field, which has to stay. */
   onDelete?: () => void
   onResizeStart: (event: React.MouseEvent) => void
@@ -50,8 +69,17 @@ export function ColumnHeader({
   const info = fieldTypeInfo(field.type)
   return (
     <th
-      style={{ width, minWidth: width, maxWidth: width }}
-      className="relative h-8 border-b border-r p-0 text-left font-normal"
+      style={{
+        width,
+        minWidth: width,
+        maxWidth: width,
+        ...(stickyLeft !== undefined ? { left: stickyLeft } : undefined)
+      }}
+      className={cn(
+        'h-8 border-b border-r p-0 text-left font-normal',
+        stickyLeft !== undefined ? 'sticky z-20 bg-background' : 'relative',
+        isLastFrozen && 'shadow-[2px_0_4px_-2px_rgba(0,0,0,0.14)] dark:shadow-[2px_0_4px_-2px_rgba(0,0,0,0.45)]'
+      )}
     >
       <DropdownMenu>
         <DropdownMenuTrigger
@@ -63,8 +91,13 @@ export function ColumnHeader({
             </button>
           }
         />
-        <DropdownMenuContent align="start" className="w-auto min-w-36">
+        <DropdownMenuContent align="start" className="w-auto min-w-40">
           <DropdownMenuItem onClick={onEdit}>Edit field</DropdownMenuItem>
+          {(isTitle || onUseAsTitle) && (
+            <DropdownMenuItem disabled={isTitle} onClick={onUseAsTitle}>
+              {isTitle ? 'Used as title' : 'Use as title'}
+            </DropdownMenuItem>
+          )}
           {field.type === 'audio' && (
             <PlaybackItems playback={playback} onChange={onPlaybackChange} />
           )}
@@ -80,6 +113,23 @@ export function ColumnHeader({
               <DropdownMenuItem disabled={!onMoveRight} onClick={onMoveRight}>
                 Move right
               </DropdownMenuItem>
+            </>
+          )}
+          {(onFreezeToHere || (frozen && onUnfreeze)) && (
+            <>
+              <DropdownMenuSeparator />
+              {onFreezeToHere && (
+                <DropdownMenuItem onClick={onFreezeToHere}>
+                  <Pin className="size-3.5" />
+                  {isLastFrozen ? 'Frozen here' : 'Freeze up to here'}
+                </DropdownMenuItem>
+              )}
+              {frozen && onUnfreeze && (
+                <DropdownMenuItem onClick={onUnfreeze}>
+                  <PinOff className="size-3.5" />
+                  Unfreeze columns
+                </DropdownMenuItem>
+              )}
             </>
           )}
           {onDelete && (

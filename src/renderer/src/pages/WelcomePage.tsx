@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { FileText } from 'lucide-react'
 import type { ContextMenuItem, RecentDocument } from '@shared/types'
+import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/PageHeader'
 import { useWorkspace } from '@/components/WorkspaceContext'
 import { isMac } from '@/lib/format'
@@ -12,6 +13,8 @@ const hasFiles = (e: React.DragEvent): boolean => Array.from(e.dataTransfer.type
 export default function WelcomePage(): React.JSX.Element {
   const { addDroppedPaths, isInWorkspace, switchToDocument } = useWorkspace()
   const [recent, setRecent] = useState<RecentDocument[]>([])
+  const [legacyCount, setLegacyCount] = useState(0)
+  const [exporting, setExporting] = useState(false)
   const [dropNotice, setDropNotice] = useState<string | null>(null)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
@@ -20,6 +23,7 @@ export default function WelcomePage(): React.JSX.Element {
   useEffect(() => {
     const loadRecent = (): void => void window.api.getRecentDocuments().then(setRecent)
     loadRecent()
+    void window.api.getLegacyProjectCount().then(setLegacyCount)
     return window.api.onRecentDocumentsChanged(loadRecent)
   }, [])
 
@@ -35,6 +39,15 @@ export default function WelcomePage(): React.JSX.Element {
       else void window.api.openDocument(path)
     } else if (action === 'openNewWindow') void window.api.openDocument(path)
     else if (action === 'reveal') void window.api.revealDocument(path)
+  }
+
+  const handleExportLegacy = async (): Promise<void> => {
+    setExporting(true)
+    try {
+      if (await window.api.exportLegacyProjects()) setLegacyCount(0)
+    } finally {
+      setExporting(false)
+    }
   }
 
   const onDragOver = (e: React.DragEvent): void => {
@@ -72,6 +85,26 @@ export default function WelcomePage(): React.JSX.Element {
         <div className="flex w-full max-w-md flex-col gap-4">
           {dropNotice && (
             <p className="text-center text-xs text-muted-foreground">{dropNotice}</p>
+          )}
+
+          {legacyCount > 0 && (
+            <div className="flex flex-col gap-2 rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
+              <p>
+                An earlier version of Crow kept {legacyCount} project{legacyCount === 1 ? '' : 's'} in
+                its own data folder. Crow now opens and saves <code>.crow</code> files — export them
+                to keep working on them.
+              </p>
+              <div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={exporting}
+                  onClick={() => void handleExportLegacy()}
+                >
+                  {exporting ? 'Exporting…' : 'Export as .crow Files…'}
+                </Button>
+              </div>
+            </div>
           )}
 
           {recent.length > 0 ? (

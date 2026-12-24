@@ -1,6 +1,7 @@
 import type { Field, SelectChoice, Table } from '@shared/types'
 import {
   attachmentsFrom,
+  buildDateValue,
   choiceById,
   choicesByIds,
   dateValueParts,
@@ -34,8 +35,10 @@ export function cellToText(field: Field, value: unknown, tables: Table[] = []): 
       return value === true ? 'true' : 'false'
     case 'number':
     case 'rating':
-    case 'rollup':
       return typeof value === 'number' ? String(value) : ''
+    case 'rollup':
+    case 'formula':
+      return value === null || value === undefined ? '' : String(value)
     case 'select':
       return choiceById(field, value)?.name ?? ''
     case 'multiSelect':
@@ -78,7 +81,7 @@ const ISO_DATE = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s](\d{1,2}):(\d{2}))?$
 /** What a numeric date looks like in a spreadsheet export, in any order. */
 const NUMERIC_DATE = /^\d{1,4}[-/]\d{1,2}[-/]\d{1,4}(?:[T\s].*)?$/
 
-function parseDate(text: string): string | undefined {
+function parseSingleDate(text: string): string | undefined {
   const iso = ISO_DATE.exec(text)
   if (iso) {
     const date = `${iso[1]}-${pad(iso[2])}-${pad(iso[3])}`
@@ -97,10 +100,29 @@ function parseDate(text: string): string | undefined {
     : date
 }
 
+function parseDate(text: string): string | undefined {
+  // Support ISO-8601 interval (`start/end`) or display arrow (`start → end`).
+  const rangeMatch = /^(.+?)\s*(?:→|->)\s*(.+)$/.exec(text) ??
+    (/^(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)\/(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)$/.exec(text))
+  if (rangeMatch) {
+    const start = parseSingleDate(rangeMatch[1].trim())
+    const end = parseSingleDate(rangeMatch[2].trim())
+    if (!start || !end) return undefined
+    const sp = dateValueParts(start)
+    const ep = dateValueParts(end)
+    if (!sp || !ep) return undefined
+    return buildDateValue({ date: sp.date, time: sp.time, endDate: ep.date, endTime: ep.time })
+  }
+  return parseSingleDate(text)
+}
+
 function parseNumber(text: string): number | undefined {
-  // A leading currency symbol and accounting's parenthesised negatives are
-  // both common in exported spreadsheets and both mean a plain number.
-  let source = text.replace(/^[$€£¥]\s?/, '')
+  // A leading currency symbol, trailing percent, and accounting's parenthesised
+  // negatives are all common in exported spreadsheets.
+  let source = text.trim()
+  const isPercent = source.endsWith('%')
+  if (isPercent) source = source.slice(0, -1).trim()
+  source = source.replace(/^[$€£¥]\s?/, '')
   const parenthesised = /^\((.*)\)$/.exec(source)
   if (parenthesised) source = `-${parenthesised[1]}`
   // Only strip commas that are actually grouping digits — in much of the world
@@ -109,7 +131,8 @@ function parseNumber(text: string): number | undefined {
   if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(source)) source = source.replaceAll(',', '')
   if (source.trim() === '') return undefined
   const value = Number(source)
-  return Number.isFinite(value) ? value : undefined
+  if (!Number.isFinite(value)) return undefined
+  return isPercent ? Number((value / 100).toPrecision(12)) : value
 }
 
 const TRUTHY = new Set(['true', 'yes', 'y', '1', 'x', '✓', 'checked', 'on'])
@@ -273,6 +296,7 @@ export function parseCellText(field: Field, raw: string, ctx: ParseContext): Par
     case 'lastModifiedTime':
     case 'lookup':
     case 'rollup':
+    case 'formula':
       return null
   }
 }

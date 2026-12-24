@@ -3,6 +3,8 @@ import type {
   ChartAggregate,
   ChartSpec,
   ChartType,
+  ChoiceColor,
+  ColorRule,
   DashboardViewConfig,
   LegacyProject,
   Project,
@@ -10,6 +12,7 @@ import type {
   TableViewConfig,
   View
 } from './types'
+import { CHOICE_COLORS } from './schema.ts'
 
 /** Calendar views used to offer the record's own creation timestamp as a
  *  built-in date source, under this id. That source is gone — a `createdTime`
@@ -240,10 +243,53 @@ function normalizeCharts(value: unknown): ChartSpec[] {
   })
 }
 
+/** Normalizes conditional coloring rules, dropping malformed entries cleanly. */
+function normalizeColorRules(value: unknown): ColorRule[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const rules = value.flatMap((raw): ColorRule[] => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return []
+    const rule = raw as Partial<ColorRule>
+    const color = CHOICE_COLORS.includes(rule.color as ChoiceColor)
+      ? (rule.color as ChoiceColor)
+      : 'amber'
+    const target = rule.target === 'cell' ? 'cell' : 'row'
+    return [
+      {
+        id: typeof rule.id === 'string' && rule.id !== '' ? rule.id : crypto.randomUUID(),
+        color,
+        target,
+        ...(target === 'cell' && typeof rule.fieldId === 'string'
+          ? { fieldId: rule.fieldId }
+          : {}),
+        filters: Array.isArray(rule.filters) ? rule.filters : [],
+        filterMatch: rule.filterMatch === 'any' ? 'any' : 'all'
+      }
+    ]
+  })
+  return rules.length > 0 ? rules : undefined
+}
+
+function normalizeStringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const list = value.filter((item): item is string => typeof item === 'string')
+  return list.length > 0 ? list : undefined
+}
+
 /** View rules evolved after plenty of projects had already been written to
  *  disk, so fill in the filter defaults the rest of the app expects. */
 function normalizeView(view: View): View {
   const config = (view.config ?? {}) as Partial<TableViewConfig>
+  const colorRules = view.type === 'dashboard' ? undefined : normalizeColorRules(config.colorRules)
+  const fieldOrder = view.type === 'dashboard' ? undefined : normalizeStringArray(config.fieldOrder)
+  const frozenColumns =
+    view.type === 'table' &&
+    typeof config.frozenColumns === 'number' &&
+    Number.isInteger(config.frozenColumns) &&
+    config.frozenColumns >= 0
+      ? config.frozenColumns
+      : undefined
+  const collapsedGroups =
+    view.type === 'table' ? normalizeStringArray(config.collapsedGroups) : undefined
   return {
     ...view,
     config: {
@@ -252,8 +298,18 @@ function normalizeView(view: View): View {
       filters: Array.isArray(config.filters) ? config.filters : [],
       filterMatch: config.filterMatch === 'any' ? 'any' : 'all',
       sorts: Array.isArray(config.sorts) ? config.sorts : [],
+      ...(view.type !== 'dashboard'
+        ? {
+            ...(fieldOrder ? { fieldOrder } : { fieldOrder: undefined }),
+            ...(colorRules ? { colorRules } : { colorRules: undefined })
+          }
+        : {}),
       ...(view.type === 'table'
-        ? { audioPlayback: normalizeAudioPlayback(config.audioPlayback) }
+        ? {
+            audioPlayback: normalizeAudioPlayback(config.audioPlayback),
+            ...(frozenColumns !== undefined ? { frozenColumns } : {}),
+            ...(collapsedGroups ? { collapsedGroups } : { collapsedGroups: undefined })
+          }
         : {}),
       ...(view.type === 'dashboard'
         ? { charts: normalizeCharts((config as Partial<DashboardViewConfig>).charts) }
