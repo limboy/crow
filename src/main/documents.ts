@@ -115,6 +115,12 @@ export function setRecentListener(listener: () => void): void {
   onRecentChanged = listener
 }
 
+let hasWorkspaceItems = (): boolean => false
+/** Registers how to check whether the workspace sidebar has pinned items. */
+export function setWorkspaceItemsChecker(checker: () => boolean): void {
+  hasWorkspaceItems = checker
+}
+
 /** Called whenever the list may have changed: re-watches its folders and tells
  *  the menu and the welcome window. */
 function recentChanged(): void {
@@ -514,7 +520,7 @@ async function openDocumentAt(path: string): Promise<void> {
   const { project, path: resolvedPath } = prepared
   const id = project.id
   registerProjectDir(id, resolvedPath)
-  const win = createWindow(`/project/${id}`)
+  const win = createWindow(`/project/${id}?standalone=1`)
   const doc: Doc = { id, path: resolvedPath, win, closing: false, allowClose: false }
   docs.set(id, doc)
   bindWindowLifecycle(win)
@@ -522,8 +528,9 @@ async function openDocumentAt(path: string): Promise<void> {
   watchDocument(doc)
   addRecent(resolvedPath)
 
-  // The welcome window only exists to get a document open.
-  if (welcomeWin && !welcomeWin.isDestroyed()) welcomeWin.close()
+  // Close the welcome window once a document opens, unless the user has
+  // workspace items pinned in its sidebar.
+  if (welcomeWin && !welcomeWin.isDestroyed() && !hasWorkspaceItems()) welcomeWin.close()
 }
 
 /** Switches `win` in-place to `input`. Settles any currently open document in

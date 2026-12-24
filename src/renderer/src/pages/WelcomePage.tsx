@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { FileText, FolderOpen, Plus } from 'lucide-react'
-import type { RecentDocument } from '@shared/types'
+import type { ContextMenuItem, RecentDocument } from '@shared/types'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/PageHeader'
 import { useWorkspace } from '@/components/WorkspaceContext'
@@ -12,7 +12,7 @@ const hasFiles = (e: React.DragEvent): boolean => Array.from(e.dataTransfer.type
 /** Shown when no document is open: make one, open one, reopen a recent one, or
  *  drop a folder / `.crow` file to add it to the workspace. */
 export default function WelcomePage(): React.JSX.Element {
-  const { addDroppedPaths, switchToDocument } = useWorkspace()
+  const { addDroppedPaths, isInWorkspace, switchToDocument } = useWorkspace()
   const [recent, setRecent] = useState<RecentDocument[]>([])
   const [legacyCount, setLegacyCount] = useState(0)
   const [exporting, setExporting] = useState(false)
@@ -32,13 +32,15 @@ export default function WelcomePage(): React.JSX.Element {
 
   const openRecentContextMenu = (path: string) => async (e: React.MouseEvent): Promise<void> => {
     e.preventDefault()
-    const action = await window.api.showContextMenu([
-      { id: 'open', label: 'Open' },
-      { id: 'openNewWindow', label: 'Open in New Window' },
-      { id: 'reveal', label: isMac ? 'Show in Finder' : 'Show in Folder' }
-    ])
-    if (action === 'open') void switchToDocument(path)
-    else if (action === 'openNewWindow') void window.api.openDocument(path)
+    const inWorkspace = isInWorkspace(path)
+    const items: ContextMenuItem[] = [{ id: 'open', label: 'Open' }]
+    if (inWorkspace) items.push({ id: 'openNewWindow', label: 'Open in New Window' })
+    items.push({ id: 'reveal', label: isMac ? 'Show in Finder' : 'Show in Folder' })
+    const action = await window.api.showContextMenu(items)
+    if (action === 'open') {
+      if (inWorkspace) void switchToDocument(path)
+      else void window.api.openDocument(path)
+    } else if (action === 'openNewWindow') void window.api.openDocument(path)
     else if (action === 'reveal') void window.api.revealDocument(path)
   }
 
@@ -163,8 +165,11 @@ export default function WelcomePage(): React.JSX.Element {
                       type="button"
                       title={doc.path}
                       onClick={(e) => {
-                        if (e.metaKey || e.ctrlKey) void window.api.openDocument(doc.path)
-                        else void switchToDocument(doc.path)
+                        if (!e.metaKey && !e.ctrlKey && isInWorkspace(doc.path)) {
+                          void switchToDocument(doc.path)
+                        } else {
+                          void window.api.openDocument(doc.path)
+                        }
                       }}
                       onContextMenu={openRecentContextMenu(doc.path)}
                       className="flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"

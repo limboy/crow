@@ -60,6 +60,7 @@ function saveCollapsed(set: Set<string>): void {
 
 export function WorkspaceSidebar(): React.JSX.Element | null {
   const {
+    standalone,
     sidebarOpen,
     toggleSidebar,
     workspace,
@@ -74,7 +75,6 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
   } = useWorkspace()
 
   const [width, setWidth] = useState<number>(readWidth)
-  const [resizing, setResizing] = useState(false)
   const [collapsed, setCollapsed] = useState<Set<string>>(readCollapsed)
   const [isDragOver, setIsDragOver] = useState(false)
   const [dropNotice, setDropNotice] = useState<string | null>(null)
@@ -158,7 +158,6 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
     e.preventDefault()
     const startX = e.clientX
     const startWidth = width
-    setResizing(true)
 
     const onMove = (moveEvent: MouseEvent): void => {
       const next = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, startWidth + moveEvent.clientX - startX))
@@ -170,7 +169,6 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
         Math.max(MIN_WIDTH, startWidth + upEvent.clientX - startX)
       )
       setWidth(finalWidth)
-      setResizing(false)
       try {
         localStorage.setItem(WIDTH_KEY, String(finalWidth))
       } catch {
@@ -183,7 +181,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
     window.addEventListener('mouseup', onUp)
   }
 
-  if (!sidebarOpen) return null
+  if (standalone || !sidebarOpen) return null
 
   const toggleShortcut = isMac ? '⌘\\' : 'Ctrl+\\'
 
@@ -225,7 +223,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
                 </Button>
               }
             />
-            <DropdownMenuContent align="start">
+            <DropdownMenuContent align="start" className="min-w-44">
               <DropdownMenuItem
                 onClick={() =>
                   void pickFolder().then((res) => {
@@ -334,10 +332,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
         role="separator"
         aria-orientation="vertical"
         onMouseDown={startResize}
-        className={cn(
-          'absolute top-0 right-0 bottom-0 w-1 cursor-col-resize transition-colors hover:bg-ring/40',
-          resizing && 'bg-ring/50'
-        )}
+        className="absolute top-0 right-0 bottom-0 w-1 cursor-col-resize"
       />
     </aside>
   )

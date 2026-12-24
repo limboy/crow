@@ -18,7 +18,7 @@ export function PageHeader({
   children?: ReactNode
   className?: string
 }): React.JSX.Element {
-  const { sidebarOpen, toggleSidebar } = useWorkspace()
+  const { standalone, sidebarOpen, toggleSidebar } = useWorkspace()
   const toggleShortcut = isMac ? '⌘\\' : 'Ctrl+\\'
 
   return (
@@ -29,7 +29,7 @@ export function PageHeader({
         className
       )}
     >
-      {!sidebarOpen && (
+      {!standalone && !sidebarOpen && (
         <Button
           variant="ghost"
           size="icon"

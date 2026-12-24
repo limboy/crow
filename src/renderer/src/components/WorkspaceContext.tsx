@@ -7,9 +7,14 @@ import {
   useState,
   type ReactNode
 } from 'react'
-import { useMatch, useNavigate } from 'react-router-dom'
+import { useLocation, useMatch, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import type { SwitchDocumentResult, WorkspaceAddResult, WorkspaceState } from '@shared/types'
+import type {
+  SwitchDocumentResult,
+  WorkspaceAddResult,
+  WorkspaceNode,
+  WorkspaceState
+} from '@shared/types'
 import { clearHistory } from '@/lib/history'
 import { releaseDocument } from '@/lib/saving'
 
@@ -24,11 +29,24 @@ function readSidebarOpen(): boolean {
   }
 }
 
+function containsDocumentPath(nodes: WorkspaceNode[], targetPath: string): boolean {
+  for (const node of nodes) {
+    if (node.kind === 'document') {
+      if (node.path === targetPath) return true
+    } else if (containsDocumentPath(node.children, targetPath)) {
+      return true
+    }
+  }
+  return false
+}
+
 export interface WorkspaceContextValue {
+  standalone: boolean
   sidebarOpen: boolean
   setSidebarOpen: (open: boolean) => void
   toggleSidebar: () => void
   workspace: WorkspaceState
+  isInWorkspace: (path: string) => boolean
   activeDocumentPath: string | null
   switchingPath: string | null
   switchToDocument: (path: string) => Promise<SwitchDocumentResult>
@@ -45,17 +63,24 @@ export interface WorkspaceContextValue {
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null)
 
 export function WorkspaceProvider({ children }: { children: ReactNode }): React.JSX.Element {
+  const location = useLocation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const projectMatch = useMatch('/project/:id')
   const activeDocumentId = projectMatch?.params.id ?? null
 
-  const [sidebarOpen, setSidebarOpenState] = useState<boolean>(readSidebarOpen)
+  const [standalone, setStandalone] = useState<boolean>(
+    () => new URLSearchParams(location.search).get('standalone') === '1'
+  )
+  const [sidebarOpen, setSidebarOpenState] = useState<boolean>(() =>
+    new URLSearchParams(location.search).get('standalone') === '1' ? false : readSidebarOpen()
+  )
   const [workspace, setWorkspace] = useState<WorkspaceState>({ items: [] })
   const [activeDocumentPath, setActiveDocumentPath] = useState<string | null>(null)
   const [switchingPath, setSwitchingPath] = useState<string | null>(null)
 
   const setSidebarOpen = useCallback((open: boolean) => {
+    if (open) setStandalone(false)
     setSidebarOpenState(open)
     try {
       localStorage.setItem(SIDEBAR_OPEN_KEY, String(open))
@@ -65,6 +90,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
   }, [])
 
   const toggleSidebar = useCallback(() => {
+    setStandalone(false)
     setSidebarOpenState((prev) => {
       const next = !prev
       try {
@@ -78,6 +104,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
 
   // Load workspace and stay in sync with filesystem/multi-window changes.
   useEffect(() => {
+    if (standalone) return
     let alive = true
     const load = (): void => {
       void window.api.getWorkspace().then((state) => {
@@ -90,14 +117,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
       alive = false
       unsubscribe()
     }
-  }, [])
+  }, [standalone])
 
   // View → Toggle Sidebar (⌘\ / Ctrl+\) from native menu.
   useEffect(() => window.api.onToggleSidebar(toggleSidebar), [toggleSidebar])
 
   // Track the current window's open document path so the active item highlights.
   useEffect(() => {
-    if (!activeDocumentId) {
+    if (standalone || !activeDocumentId) {
       setActiveDocumentPath(null)
       return
     }
@@ -112,7 +139,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
       alive = false
       unsubscribe()
     }
-  }, [activeDocumentId])
+  }, [standalone, activeDocumentId])
 
   const completeSwitch = useCallback(
     (previousId: string | null, result: SwitchDocumentResult): SwitchDocumentResult => {
@@ -202,12 +229,19 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
     setWorkspace(state)
   }, [])
 
+  const isInWorkspace = useCallback(
+    (path: string) => containsDocumentPath(workspace.items, path),
+    [workspace.items]
+  )
+
   const value = useMemo<WorkspaceContextValue>(
     () => ({
+      standalone,
       sidebarOpen,
       setSidebarOpen,
       toggleSidebar,
       workspace,
+      isInWorkspace,
       activeDocumentPath,
       switchingPath,
       switchToDocument,
@@ -218,10 +252,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
       removeItem
     }),
     [
+      standalone,
       sidebarOpen,
       setSidebarOpen,
       toggleSidebar,
       workspace,
+      isInWorkspace,
       activeDocumentPath,
       switchingPath,
       switchToDocument,
