@@ -9,7 +9,7 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/components/ui/select'
-import { fieldTypeInfo } from '@/lib/fields'
+import { fieldTypeInfo, sortLabels } from '@/lib/fields'
 import { ToolbarButton } from './ToolbarButton'
 
 export function SortPopover({
@@ -35,7 +35,7 @@ export function SortPopover({
           />
         }
       />
-      <PopoverContent className="w-80 p-3" align="start">
+      <PopoverContent className="w-96 p-3" align="start">
         {sorts.length === 0 ? (
           <p className="mb-2 text-sm text-muted-foreground">No sorts applied.</p>
         ) : (
@@ -44,6 +44,7 @@ export function SortPopover({
               const field = fields.find((f) => f.id === sort.fieldId)
               if (!field) return null
               const sortableFields = [field, ...unsortedFields]
+              const labels = sortLabels(field)
               const fieldItems = Object.fromEntries(
                 sortableFields.map((f) => {
                   const info = fieldTypeInfo(f.type)
@@ -66,7 +67,7 @@ export function SortPopover({
                       onChange(sorts.map((s, i) => (i === index ? { ...s, fieldId } : s)))
                     }}
                   >
-                    <SelectTrigger size="sm" className="flex-1">
+                    <SelectTrigger size="sm" className="min-w-0 flex-1">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -82,7 +83,7 @@ export function SortPopover({
                     </SelectContent>
                   </Select>
                   <Select
-                    items={{ asc: 'A → Z', desc: 'Z → A' }}
+                    items={labels}
                     value={sort.direction}
                     onValueChange={(direction) =>
                       onChange(
@@ -92,18 +93,19 @@ export function SortPopover({
                       )
                     }
                   >
-                    <SelectTrigger size="sm" className="w-24 shrink-0">
+                    <SelectTrigger size="sm" className="w-36 shrink-0">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="asc">A → Z</SelectItem>
-                      <SelectItem value="desc">Z → A</SelectItem>
+                      <SelectItem value="asc">{labels.asc}</SelectItem>
+                      <SelectItem value="desc">{labels.desc}</SelectItem>
                     </SelectContent>
                   </Select>
                   <Button
                     variant="ghost"
                     size="icon"
                     className="size-7 shrink-0 text-muted-foreground"
+                    aria-label={`Stop sorting by ${field.name}`}
                     onClick={() => onChange(sorts.filter((_, i) => i !== index))}
                   >
                     <X />
@@ -115,14 +117,14 @@ export function SortPopover({
         )}
         {unsortedFields.length > 0 && (
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
-            className="h-7 px-2 text-xs"
+            className="self-start"
             onClick={() =>
               onChange([...sorts, { fieldId: unsortedFields[0].id, direction: 'asc' }])
             }
           >
-            <Plus data-slot="icon" />
+            <Plus data-icon="inline-start" />
             Add sort
           </Button>
         )}

@@ -90,6 +90,36 @@ export function isComputedField(type: FieldType): boolean {
   return isTimestampField(type) || isLinkedField(type) || isFormulaField(type)
 }
 
+/** What sorting up and down comes to for a field, in its own terms. */
+export function sortLabels(field: Field): { asc: string; desc: string } {
+  const numbers = { asc: '1 → 9', desc: '9 → 1' }
+  const dates = { asc: 'Oldest first', desc: 'Newest first' }
+  const text = { asc: 'A → Z', desc: 'Z → A' }
+  switch (field.type) {
+    case 'number':
+    case 'rating':
+      return numbers
+    case 'date':
+    case 'createdTime':
+    case 'lastModifiedTime':
+      return dates
+    case 'checkbox':
+      return { asc: 'Checked first', desc: 'Unchecked first' }
+    // Sorted by where the option stands in the field's own list.
+    case 'select':
+      return { asc: 'First → last', desc: 'Last → first' }
+    case 'rollup': {
+      const kind = rollupResultKind(field)
+      return kind === 'number' ? numbers : kind === 'date' ? dates : text
+    }
+    // What a formula comes to can differ from one record to the next.
+    case 'formula':
+      return { asc: 'Ascending', desc: 'Descending' }
+    default:
+      return text
+  }
+}
+
 /** Orders a table's fields according to a view's optional per-view `fieldOrder`,
  *  appending any fields not mentioned in `fieldOrder` in their table order. */
 export function orderedFields(fields: Field[], fieldOrder?: string[]): Field[] {
@@ -159,7 +189,7 @@ export const CHOICE_COLOR_ORDER: ChoiceColor[] = [
 
 /** Badge-style classes for select choices. */
 export const CHOICE_BADGE_CLASSES: Record<ChoiceColor, string> = {
-  gray: 'bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300',
+  gray: 'bg-neutral-200/70 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300',
   red: 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300',
   orange: 'bg-orange-100 text-orange-800 dark:bg-orange-950 dark:text-orange-300',
   amber: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',

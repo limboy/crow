@@ -13,6 +13,7 @@ export const app = {
 }
 
 export const ipcMain = Object.assign(new EventEmitter(), { handle() {} })
+export const screen = { getAllDisplays: () => [] }
 export const shell = { showItemInFolder() {}, openExternal() {}, openPath() {} }
 export const dialog = {
   messages: [],
@@ -49,7 +50,8 @@ export class BrowserWindow extends EventEmitter {
   show() {}
   focus() { this.focused++ }
   loadURL(url) { this.url = url }
-  getPosition() { return [0, 0] }
+  getNormalBounds() { return { x: 0, y: 0, width: 1320, height: 860 } }
+  isMaximized() { return false }
   setTitle(title) { this.title = title }
   setRepresentedFilename() {}
   close() {

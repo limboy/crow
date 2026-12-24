@@ -15,6 +15,7 @@ import type { ChoiceColor, Field, ImageAspectRatio, Table, RecordRow, View } fro
 import { Button } from '@/components/ui/button'
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area'
 import { ChoiceBadge } from '@/components/ChoiceBadge'
+import { NoMatches } from '@/components/NoMatches'
 import { ValueDisplay } from '@/components/ValueDisplay'
 import { FieldDialog } from '@/components/FieldDialog'
 import { ColorPopover } from '@/components/toolbar/ColorPopover'
@@ -225,6 +226,12 @@ export function KanbanView({
         patchConfig={patchConfig}
         find={find}
       />
+      {derived.length === 0 && table.records.length > 0 && (
+        <NoMatches
+          className="shrink-0 px-4 pt-3"
+          onClear={() => patchConfig({ filters: [] })}
+        />
+      )}
       <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
         <ScrollArea className="min-h-0 flex-1">
           <div className="flex h-full items-start gap-3 p-3">
@@ -504,7 +511,12 @@ const KanbanCard = memo(function KanbanCard({
         {detailFields.length > 0 && (
           <div className="mt-1.5 flex flex-col gap-1.5">
             {detailFields.map((field) => (
-              <div key={field.id} className="flex min-w-0 text-xs text-muted-foreground">
+              // Unlabelled to keep cards short, so what a bare number is comes on hover.
+              <div
+                key={field.id}
+                title={field.name}
+                className="flex min-w-0 text-xs text-muted-foreground"
+              >
                 <ValueDisplay field={field} value={cellValue(field, record)} />
               </div>
             ))}

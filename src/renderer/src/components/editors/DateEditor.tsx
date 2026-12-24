@@ -21,11 +21,7 @@ export function DateEditor({
   const startDate = parts ? new Date(`${parts.date}T00:00:00`) : undefined
   const endDate = parts?.endDate ? new Date(`${parts.endDate}T00:00:00`) : undefined
 
-  const setSingleDate = (date: Date | undefined): void => {
-    if (!date) {
-      onChange(undefined)
-      return
-    }
+  const setSingleDate = (date: Date): void => {
     const day = format(date, 'yyyy-MM-dd')
     onChange(parts?.time ? `${day}T${parts.time}` : day)
   }
@@ -74,13 +70,19 @@ export function DateEditor({
           mode="range"
           selected={startDate ? { from: startDate, to: endDate ?? startDate } : undefined}
           defaultMonth={startDate}
+          // As in the calendar view.
+          weekStartsOn={1}
           onSelect={setRangeDate}
         />
       ) : (
         <Calendar
           mode="single"
+          // Picking the day it's already on keeps it; Clear is what empties it.
+          required
           selected={startDate}
           defaultMonth={startDate}
+          // As in the calendar view.
+          weekStartsOn={1}
           onSelect={setSingleDate}
         />
       )}

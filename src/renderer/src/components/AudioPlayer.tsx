@@ -324,6 +324,7 @@ export function AudioPlayer({
       />
       <button
         type="button"
+        aria-label={playing ? 'Pause' : 'Play'}
         onClick={togglePlay}
         className="mr-2 flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground text-background hover:opacity-85"
       >

@@ -33,8 +33,9 @@ const hasFiles = (e: React.DragEvent): boolean => Array.from(e.dataTransfer.type
 
 function readWidth(): number {
   try {
+    // Nothing stored reads as 0, not as a width to clamp.
     const n = Number(localStorage.getItem(WIDTH_KEY))
-    return Number.isFinite(n) ? Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, n)) : DEFAULT_WIDTH
+    return Number.isFinite(n) && n > 0 ? Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, n)) : DEFAULT_WIDTH
   } catch {
     return DEFAULT_WIDTH
   }
@@ -161,6 +162,15 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
     }
     window.addEventListener('mousemove', onMove)
     window.addEventListener('mouseup', onUp)
+  }
+
+  const resetWidth = (): void => {
+    setWidth(DEFAULT_WIDTH)
+    try {
+      localStorage.removeItem(WIDTH_KEY)
+    } catch {
+      // storage unavailable
+    }
   }
 
   if (standalone) return null
@@ -292,8 +302,13 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
       <div
         role="separator"
         aria-orientation="vertical"
+        title="Drag to resize, double-click to reset"
         onMouseDown={startResize}
-        className="absolute top-0 right-0 bottom-0 w-1 cursor-col-resize"
+        onDoubleClick={resetWidth}
+        className={cn(
+          'absolute top-0 right-0 bottom-0 w-1 cursor-col-resize transition-colors hover:bg-ring/50',
+          resizing && 'bg-ring'
+        )}
       />
       </aside>
     </div>
@@ -391,7 +406,7 @@ function WorkspaceTreeNode({
                 e.stopPropagation()
                 onNewDocumentInFolder(node.path)
               }}
-              className="flex size-5 shrink-0 items-center justify-center rounded opacity-0 transition-opacity hover:bg-sidebar-accent group-hover:opacity-100"
+              className="flex size-5 shrink-0 items-center justify-center rounded opacity-0 transition-opacity hover:bg-sidebar-accent group-hover:opacity-100 focus-visible:opacity-100"
             >
               <Plus className="size-3.5 text-muted-foreground" />
             </button>
@@ -399,7 +414,7 @@ function WorkspaceTreeNode({
         </div>
 
         {isExpanded && (
-          <ul className="flex flex-col gap-0.5">
+          <ul className="mt-0.5 flex flex-col gap-0.5">
             {node.children.length > 0 ? (
               node.children.map((child) => (
                 <WorkspaceTreeNode

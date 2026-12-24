@@ -14,6 +14,7 @@ import { ImageEditor } from '@/components/editors/ImageEditor'
 import { RelationEditor } from '@/components/editors/RelationEditor'
 import { SelectEditor } from '@/components/editors/SelectEditor'
 import { VideoEditor } from '@/components/editors/VideoEditor'
+import { calendarDay } from '@/lib/calendarFocus'
 import {
   CELL_TINT_CLASSES,
   cellValue,
@@ -100,6 +101,7 @@ export function TableCell({
         maxWidth: width,
         ...(isFrozen ? { left: stickyLeft } : undefined)
       }}
+      data-grid-cell
       data-find-active={findState.active ? 'true' : undefined}
       className={cn(
         heightInfo.rowClass,
@@ -323,6 +325,7 @@ function CellContent({
                 : 'w-52'
           )}
           align="start"
+          initialFocus={field.type === 'date' ? calendarDay : undefined}
           sideOffset={-4}
           anchor={anchorRef}
         >

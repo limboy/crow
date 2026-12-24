@@ -302,21 +302,37 @@ export function CalendarView({
         </div>
       </div>
 
-      <CalendarGrid
-        anchorDate={anchorDate}
-        mode={mode}
-        showHours={showHours}
-        records={derived}
-        eventColors={eventColors}
-        titleField={table.fields[0]}
-        dateSource={dateSource}
-        cardFields={cardFields}
-        imageField={imageField}
-        aspectRatio={config.imageAspectRatio}
-        onOpenRecord={onOpenRecord}
-        onOpenDay={openDay}
-        onAddRecord={canAddOnDay ? addRecordOn : undefined}
-      />
+      {dateSource ? (
+        <CalendarGrid
+          anchorDate={anchorDate}
+          mode={mode}
+          showHours={showHours}
+          records={derived}
+          eventColors={eventColors}
+          titleField={table.fields[0]}
+          dateSource={dateSource}
+          cardFields={cardFields}
+          imageField={imageField}
+          aspectRatio={config.imageAspectRatio}
+          onOpenRecord={onOpenRecord}
+          onOpenDay={openDay}
+          onAddRecord={canAddOnDay ? addRecordOn : undefined}
+        />
+      ) : (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
+          <CalendarDays className="size-8 text-muted-foreground/50" />
+          <div>
+            <p className="text-sm font-medium">No dates to lay out</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              A calendar places records on days using a date field.
+            </p>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => setAddFieldOpen(true)}>
+            <CalendarDays data-slot="icon" />
+            Add a date field
+          </Button>
+        </div>
+      )}
 
       <FieldDialog
         open={addFieldOpen}

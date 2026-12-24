@@ -1,18 +1,32 @@
-import { app, BrowserWindow, shell } from 'electron'
+import { app, BrowserWindow, screen, shell } from 'electron'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
 import { isSafeLink } from './links'
+import { fitBounds, readSavedWindow, writeSavedWindow, type Rect } from './windowBounds'
 
 const iconPath = join(__dirname, '../../build/icon.png')
 
+const savedWindowPath = (): string => join(app.getPath('userData'), 'window.json')
+
 /** Opens an app window on `route` — `/` for the welcome screen, or
- *  `/project/<id>` for an open document. */
+ *  `/project/<id>` for an open document. It takes the size of the window in
+ *  front, a step down from it, or else the place the last one closed had. */
 export function createWindow(route = '/'): BrowserWindow {
   const focusedWin = BrowserWindow.getFocusedWindow()
-  let bounds: { x?: number; y?: number } = {}
+  let bounds: Partial<Rect> = {}
+  let maximized = false
   if (focusedWin) {
-    const [x, y] = focusedWin.getPosition()
-    bounds = { x: x + 24, y: y + 24 }
+    const { x, y, width, height } = focusedWin.getNormalBounds()
+    bounds = { x: x + 24, y: y + 24, width, height }
+  } else {
+    const saved = readSavedWindow(savedWindowPath())
+    if (saved) {
+      bounds = fitBounds(
+        saved,
+        screen.getAllDisplays().map((display) => display.workArea)
+      )
+      maximized = saved.maximized
+    }
   }
 
   const win = new BrowserWindow({
@@ -31,7 +45,14 @@ export function createWindow(route = '/'): BrowserWindow {
     }
   })
 
+  win.on('close', () => {
+    writeSavedWindow(savedWindowPath(), {
+      ...win.getNormalBounds(),
+      maximized: win.isMaximized()
+    })
+  })
   win.on('ready-to-show', () => {
+    if (maximized) win.maximize()
     win.show()
     win.focus()
   })

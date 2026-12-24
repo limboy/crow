@@ -66,6 +66,7 @@ import {
 import { renameCachedProject, retrySave } from '@/lib/saving'
 import { isMac } from '@/lib/format'
 import { useToday } from '@/lib/today'
+import { useRevealActive } from '@/lib/useRevealActive'
 import { useVideoPosterBackfill } from '@/lib/videoPoster'
 import { cn, isTextEntry } from '@/lib/utils'
 
@@ -180,7 +181,12 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
       <RecordActionsContext.Provider value={recordActions}>
         <div className="flex h-full flex-col">
           <PageHeader>
-            <span className="shrink-0 px-1 text-sm font-semibold tracking-tight">{project.name}</span>
+            <span
+              title={project.name}
+              className="max-w-64 shrink-0 truncate px-1 text-sm font-semibold tracking-tight"
+            >
+              {project.name}
+            </span>
             <Separator orientation="vertical" className="mx-1 !h-4" />
             <TableTabs
               project={project}
@@ -395,6 +401,12 @@ function TableTabs({
 }): React.JSX.Element {
   const [renameTable, setRenameTable] = useState<Table | null>(null)
   const [renameValue, setRenameValue] = useState('')
+  const stripRef = useRevealActive(activeTableId)
+
+  const startRename = (table: Table): void => {
+    setRenameValue(table.name)
+    setRenameTable(table)
+  }
 
   /** Keeps two imports of the same file from producing two identical tabs. */
   const availableTableName = (base: string): string => {
@@ -438,75 +450,77 @@ function TableTabs({
   }
 
   return (
-    <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
-      {project.tables.map((table) => {
-        const active = table.id === activeTableId
-        return (
-          <div
-            key={table.id}
-            className={cn(
-              'flex h-7 shrink-0 items-center rounded-md text-[13px] transition-colors',
-              active ? 'bg-accent font-medium' : 'text-muted-foreground hover:bg-accent/50'
-            )}
-          >
-            <button
-              className={cn('flex h-full items-center pl-2', active ? 'pr-0.5' : 'pr-2')}
-              onClick={() => onSelect(table.id)}
+    <div className="flex min-w-0 items-center gap-0.5">
+      <div ref={stripRef} className="no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto">
+        {project.tables.map((table) => {
+          const active = table.id === activeTableId
+          return (
+            <div
+              key={table.id}
+              data-active={active}
+              className={cn(
+                'flex h-7 shrink-0 items-center rounded-md text-[13px] transition-colors',
+                active ? 'bg-accent font-medium' : 'text-muted-foreground hover:bg-accent/50'
+              )}
             >
-              {table.name}
-            </button>
-            {active && (
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <button className="flex h-full items-center rounded-r-md px-1 hover:bg-accent">
-                      <ChevronDown className="size-3 text-muted-foreground" />
-                    </button>
-                  }
-                />
-                <DropdownMenuContent align="start">
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setRenameValue(table.name)
-                      setRenameTable(table)
-                    }}
-                  >
-                    Rename table
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() =>
-                      update((p) => {
-                        const next = ops.duplicateTable(p, table.id)
-                        const copy = next.tables[next.tables.findIndex((t) => t.id === table.id) + 1]
-                        if (copy) onSelect(copy.id)
-                        return next
-                      })
-                    }
-                  >
-                    Duplicate table
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => void importCsv()}>
-                    Import CSV…
-                  </DropdownMenuItem>
-                  {/* A project always keeps at least one table. */}
-                  {project.tables.length > 1 && (
-                    <>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        variant="destructive"
-                        onClick={() => void confirmDeleteTable(table)}
+              <button
+                className={cn('flex h-full items-center pl-2', active ? 'pr-0.5' : 'pr-2')}
+                onClick={() => onSelect(table.id)}
+                onDoubleClick={() => startRename(table)}
+              >
+                {table.name}
+              </button>
+              {active && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <button
+                        aria-label={`${table.name} table menu`}
+                        className="flex h-full items-center rounded-r-md px-1 hover:bg-accent"
                       >
-                        Delete table
-                      </DropdownMenuItem>
-                    </>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          </div>
-        )
-      })}
+                        <ChevronDown className="size-3 text-muted-foreground" />
+                      </button>
+                    }
+                  />
+                  <DropdownMenuContent align="start">
+                    <DropdownMenuItem onClick={() => startRename(table)}>
+                      Rename table
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() =>
+                        update((p) => {
+                          const next = ops.duplicateTable(p, table.id)
+                          const copy = next.tables[next.tables.findIndex((t) => t.id === table.id) + 1]
+                          if (copy) onSelect(copy.id)
+                          return next
+                        })
+                      }
+                    >
+                      Duplicate table
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onClick={() => void importCsv()}>
+                      Import CSV…
+                    </DropdownMenuItem>
+                    {/* A project always keeps at least one table. */}
+                    {project.tables.length > 1 && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onClick={() => void confirmDeleteTable(table)}
+                        >
+                          Delete table
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </div>
+          )
+        })}
+      </div>
 
       <Button
         variant="ghost"
@@ -533,6 +547,7 @@ function TableTabs({
           <Input
             autoFocus
             value={renameValue}
+            onFocus={(e) => e.target.select()}
             onChange={(e) => setRenameValue(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && commitRename()}
           />
@@ -563,6 +578,7 @@ function ViewTabs({
 }): React.JSX.Element {
   const [renameView, setRenameView] = useState<View | null>(null)
   const [renameValue, setRenameValue] = useState('')
+  const stripRef = useRevealActive(activeViewId)
   // Relation columns export as the labels of the records they link to, which
   // live in a sibling table.
   const tables = useProjectTables()
@@ -583,13 +599,31 @@ function ViewTabs({
         : orderedFields(table.fields, view.config.fieldOrder)
     const fields = ordered.filter((f) => !view.config.hiddenFieldIds.includes(f.id))
     const records = applySorts(
-      applyFilters(table.records, view.config.filters, table.fields, view.config.filterMatch),
+      applyFilters(
+        table.records,
+        view.config.filters,
+        table.fields,
+        view.config.filterMatch,
+        undefined,
+        tables
+      ),
       view.config.sorts,
       table.fields,
       tables
     )
     const name = view.id === defaultViewId ? table.name : `${table.name} - ${view.name}`
     await window.api.exportCsv(name, serializeDelimited(csvRows(fields, records, tables), ','))
+  }
+
+  const startRename = (view: View): void => {
+    setRenameValue(view.name)
+    setRenameView(view)
+  }
+
+  const commitRename = (): void => {
+    const name = renameValue.trim()
+    if (renameView && name) update((t) => ops.renameView(t, renameView.id, name))
+    setRenameView(null)
   }
 
   const confirmDeleteView = async (view: View): Promise<void> => {
@@ -606,66 +640,74 @@ function ViewTabs({
 
   return (
     <div className="flex h-10 shrink-0 items-center gap-0.5 border-b px-3">
-      {table.views.map((view) => {
-        const Icon = VIEW_ICONS[view.type]
-        const active = view.id === activeViewId
-        return (
-          <div
-            key={view.id}
-            className={cn(
-              'flex h-7 items-center rounded-md text-[13px] transition-colors',
-              active ? 'bg-accent font-medium' : 'text-muted-foreground hover:bg-accent/50'
-            )}
-          >
-            <button
-              className={cn('flex h-full items-center gap-1.5 pl-2', active ? 'pr-0.5' : 'pr-2')}
-              onClick={() => onSelect(view.id)}
+      <div ref={stripRef} className="no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto">
+        {table.views.map((view) => {
+          const Icon = VIEW_ICONS[view.type]
+          const active = view.id === activeViewId
+          return (
+            <div
+              key={view.id}
+              data-active={active}
+              className={cn(
+                'flex h-7 shrink-0 items-center rounded-md text-[13px] transition-colors',
+                active ? 'bg-accent font-medium' : 'text-muted-foreground hover:bg-accent/50'
+              )}
             >
-              <Icon className="size-3.5" />
-              {view.name}
-            </button>
-            {active && (
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <button className="flex h-full items-center rounded-r-md px-1 hover:bg-accent">
-                      <ChevronDown className="size-3 text-muted-foreground" />
-                    </button>
-                  }
-                />
-                <DropdownMenuContent align="start">
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setRenameValue(view.name)
-                      setRenameView(view)
-                    }}
-                  >
-                    Rename view
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => void exportCsv(view)}>
-                    Export CSV…
-                  </DropdownMenuItem>
-                  {view.id !== defaultViewId && (
-                    <>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem variant="destructive" onClick={() => void confirmDeleteView(view)}>
-                        Delete view
-                      </DropdownMenuItem>
-                    </>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          </div>
-        )
-      })}
+              <button
+                className={cn('flex h-full items-center gap-1.5 pl-2', active ? 'pr-0.5' : 'pr-2')}
+                onClick={() => onSelect(view.id)}
+                onDoubleClick={() => startRename(view)}
+              >
+                <Icon className="size-3.5" />
+                {view.name}
+              </button>
+              {active && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <button
+                        aria-label={`${view.name} view menu`}
+                        className="flex h-full items-center rounded-r-md px-1 hover:bg-accent"
+                      >
+                        <ChevronDown className="size-3 text-muted-foreground" />
+                      </button>
+                    }
+                  />
+                  <DropdownMenuContent align="start">
+                    <DropdownMenuItem onClick={() => startRename(view)}>
+                      Rename view
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onClick={() => void exportCsv(view)}>
+                      Export CSV…
+                    </DropdownMenuItem>
+                    {view.id !== defaultViewId && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem variant="destructive" onClick={() => void confirmDeleteView(view)}>
+                          Delete view
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </div>
+          )
+        })}
+      </div>
 
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
-            <Button variant="ghost" size="icon" className="size-7 text-muted-foreground">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7 shrink-0 text-muted-foreground"
+              title="Add view"
+            >
               <Plus />
+              <span className="sr-only">Add view</span>
             </Button>
           }
         />
@@ -699,27 +741,15 @@ function ViewTabs({
           <Input
             autoFocus
             value={renameValue}
+            onFocus={(e) => e.target.select()}
             onChange={(e) => setRenameValue(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && renameView && renameValue.trim()) {
-                update((t) => ops.renameView(t, renameView.id, renameValue.trim()))
-                setRenameView(null)
-              }
-            }}
+            onKeyDown={(e) => e.key === 'Enter' && commitRename()}
           />
           <DialogFooter>
             <Button variant="outline" onClick={() => setRenameView(null)}>
               Cancel
             </Button>
-            <Button
-              disabled={!renameValue.trim()}
-              onClick={() => {
-                if (renameView && renameValue.trim()) {
-                  update((t) => ops.renameView(t, renameView.id, renameValue.trim()))
-                  setRenameView(null)
-                }
-              }}
-            >
+            <Button disabled={!renameValue.trim()} onClick={commitRename}>
               Save
             </Button>
           </DialogFooter>

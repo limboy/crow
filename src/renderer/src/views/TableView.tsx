@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react'
-import type { Field, Table, RecordRow, View } from '@shared/types'
+import type { Field, Table, RecordRow, SortRule, View } from '@shared/types'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { ChoiceBadge } from '@/components/ChoiceBadge'
 import { FieldDialog } from '@/components/FieldDialog'
+import { NoMatches } from '@/components/NoMatches'
 import { SummaryBar } from '@/components/SummaryBar'
 import { useViewFind, ViewFindControl } from '@/components/ViewFind'
 import { BulkEditPopover } from '@/components/toolbar/BulkEditPopover'
@@ -26,6 +27,7 @@ import { SortPopover } from '@/components/toolbar/SortPopover'
 import { GroupSelect } from '@/components/toolbar/GroupSelect'
 import { RowHeightSelect } from '@/components/toolbar/RowHeightSelect'
 import { applyFilters, applySorts, groupRecords, recordColors, type RecordGroup } from '@/lib/derive'
+import { confirmDeleteRecords } from '@/lib/confirm'
 import { changeField } from '@/lib/convert'
 import {
   canNameRecords,
@@ -52,6 +54,8 @@ type CellAddress = { recordId: string; fieldId: string }
 type EditingCell = CellAddress & { seed?: string }
 
 const DEFAULT_COLUMN_WIDTH = 176
+/** What a record goes by is usually the longest text in its row. */
+const DEFAULT_TITLE_WIDTH = 240
 const MIN_COLUMN_WIDTH = 100
 const MAX_COLUMN_WIDTH = 600
 /** Row-number column, in pixels — `w-11`, which the summary bar has to match. */
@@ -386,6 +390,10 @@ export function TableView({
   }
 
   const handleGridKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    // React hands this keys pressed in a cell's popover and in the column menus
+    // too, wherever in the page those are, and the header and checkboxes have
+    // uses of their own for Enter and Space. Only keys from a cell are the grid's.
+    if (!(event.target instanceof Element) || !event.target.closest('[data-grid-cell]')) return
     if (
       !selectedCell ||
       editingCell ||
@@ -531,16 +539,7 @@ export function TableView({
 
   const deleteSelectedRows = async (): Promise<void> => {
     const ids = visibleSelectedIds()
-    const count = ids.length
-    const confirmed = await window.api.showConfirmDialog({
-      title: `Delete ${count} record${count === 1 ? '' : 's'}?`,
-      message: `Delete ${count} record${count === 1 ? '' : 's'}?`,
-      detail: `You can get ${count === 1 ? 'it' : 'them'} back with Undo until the document is closed.`,
-      confirmLabel: 'Delete',
-      cancelLabel: 'Cancel',
-      destructive: true
-    })
-    if (!confirmed) return
+    if (!(await confirmDeleteRecords(ids.length))) return
     update((p) => ops.deleteRecords(p, ids))
     rowSelectionAnchorRef.current = null
   }
@@ -577,15 +576,7 @@ export function TableView({
   }
 
   const deleteSingleRecord = async (recordId: string): Promise<void> => {
-    const confirmed = await window.api.showConfirmDialog({
-      title: 'Delete record?',
-      message: 'Delete record?',
-      detail: 'You can get it back with Undo until the document is closed.',
-      confirmLabel: 'Delete',
-      cancelLabel: 'Cancel',
-      destructive: true
-    })
-    if (!confirmed) return
+    if (!(await confirmDeleteRecords())) return
     update((p) => ops.deleteRecord(p, recordId))
   }
 
@@ -634,10 +625,17 @@ export function TableView({
     )
   }
 
+  /** Sorts by a column first, leaving the view's other sorts to break ties. */
+  const sortByField = (fieldId: string, direction: SortRule['direction'] | undefined): void => {
+    const others = config.sorts.filter((s) => s.fieldId !== fieldId)
+    patchConfig({ sorts: direction ? [{ fieldId, direction }, ...others] : others })
+  }
+
   const columnWidth = (fieldId: string): number =>
     liveWidth?.fieldId === fieldId
       ? liveWidth.width
-      : (config.columnWidths?.[fieldId] ?? DEFAULT_COLUMN_WIDTH)
+      : (config.columnWidths?.[fieldId] ??
+        (fieldId === table.fields[0]?.id ? DEFAULT_TITLE_WIDTH : DEFAULT_COLUMN_WIDTH))
 
   // Drop the local drag override only once the persisted config has actually
   // caught up to it — clearing it eagerly on mouseup can render one frame
@@ -930,6 +928,7 @@ export function TableView({
                       checked={allVisibleSelected}
                       indeterminate={someVisibleSelected}
                       onCheckedChange={(checked) => toggleSelectAll(checked === true)}
+                      aria-label="Select all records"
                     />
                   </div>
                 )}
@@ -949,6 +948,13 @@ export function TableView({
                     })
                   }
                   onEdit={() => setFieldDialog({ field })}
+                  sort={config.sorts.find((s) => s.fieldId === field.id)?.direction}
+                  onSort={(direction) => sortByField(field.id, direction)}
+                  onHide={
+                    visibleFields.length > 1
+                      ? () => patchConfig({ hiddenFieldIds: [...config.hiddenFieldIds, field.id] })
+                      : undefined
+                  }
                   onInsert={(offset) =>
                     setFieldDialog({
                       insertIndex: table.fields.findIndex((f) => f.id === field.id) + offset,
@@ -1013,6 +1019,16 @@ export function TableView({
                   style={{ height: bottomSpacer }}
                   className="p-0"
                 />
+              </tr>
+            )}
+            {derived.length === 0 && table.records.length > 0 && (
+              <tr>
+                <td colSpan={visibleFields.length + 2} className="border-b p-0">
+                  <NoMatches
+                    className="sticky left-0 h-11 w-fit px-3"
+                    onClear={() => patchConfig({ filters: [] })}
+                  />
+                </td>
               </tr>
             )}
             <tr>

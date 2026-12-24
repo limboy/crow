@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { ListFilter, Plus, X } from 'lucide-react'
 import { rollupResultKind } from '@shared/filterRecords'
 import {
@@ -42,6 +43,8 @@ export function FilterPopover({
   onMatchChange: (match: FilterMatch) => void
   onChange: (filters: FilterRule[]) => void
 }): React.JSX.Element {
+  // The rule just added, whose value is the next thing to be typed.
+  const [addedId, setAddedId] = useState<string>()
   const patchRule = (id: string, patch: Partial<FilterRule>): void => {
     onChange(filters.map((rule) => (rule.id === id ? { ...rule, ...patch } : rule)))
   }
@@ -49,9 +52,11 @@ export function FilterPopover({
   const addRule = (): void => {
     const field = fields[0]
     if (!field) return
+    const id = uuid()
+    setAddedId(id)
     onChange([
       ...filters,
-      { id: uuid(), fieldId: field.id, operator: operatorsFor(field)[0].value, value: undefined }
+      { id, fieldId: field.id, operator: operatorsFor(field)[0].value, value: undefined }
     ])
   }
 
@@ -77,6 +82,7 @@ export function FilterPopover({
                 key={rule.id}
                 rule={rule}
                 fields={fields}
+                autoFocus={rule.id === addedId}
                 onPatch={(patch) => patchRule(rule.id, patch)}
                 onRemove={() => onChange(filters.filter((r) => r.id !== rule.id))}
               />
@@ -88,20 +94,23 @@ export function FilterPopover({
             <Plus data-icon="inline-start" />
             Add filter
           </Button>
-          <ToggleGroup
-            aria-label="Filter match mode"
-            variant="segmented"
-            size="xs"
-            spacing={0}
-            value={[match]}
-            onValueChange={(value) => {
-              const next = value[0]
-              if (next === 'all' || next === 'any') onMatchChange(next)
-            }}
-          >
-            <ToggleGroupItem value="all">Match all</ToggleGroupItem>
-            <ToggleGroupItem value="any">Match any</ToggleGroupItem>
-          </ToggleGroup>
+          {/* All and any only differ once there are two. */}
+          {filters.length > 1 && (
+            <ToggleGroup
+              aria-label="Filter match mode"
+              variant="segmented"
+              size="xs"
+              spacing={0}
+              value={[match]}
+              onValueChange={(value) => {
+                const next = value[0]
+                if (next === 'all' || next === 'any') onMatchChange(next)
+              }}
+            >
+              <ToggleGroupItem value="all">Match all</ToggleGroupItem>
+              <ToggleGroupItem value="any">Match any</ToggleGroupItem>
+            </ToggleGroup>
+          )}
         </div>
       </PopoverContent>
     </Popover>
@@ -111,11 +120,14 @@ export function FilterPopover({
 export function FilterRuleRow({
   rule,
   fields,
+  autoFocus,
   onPatch,
   onRemove
 }: {
   rule: FilterRule
   fields: Field[]
+  /** Puts the cursor in the rule's value, where that's typed. */
+  autoFocus?: boolean
   onPatch: (patch: Partial<FilterRule>) => void
   onRemove: () => void
 }): React.JSX.Element {
@@ -194,6 +206,7 @@ export function FilterRuleRow({
                 field={field}
                 operator={operator.value}
                 value={rule.value}
+                autoFocus={autoFocus}
                 onChange={(value) => onPatch({ value })}
               />
             )}
@@ -209,6 +222,7 @@ export function FilterRuleRow({
         variant="ghost"
         size="icon"
         className="size-7 shrink-0 text-muted-foreground"
+        aria-label="Remove condition"
         onClick={onRemove}
       >
         <X />
@@ -231,11 +245,13 @@ function FilterValueInput({
   field,
   operator,
   value,
+  autoFocus,
   onChange
 }: {
   field: Field
   operator: FilterOperator
   value: unknown
+  autoFocus?: boolean
   onChange: (value: unknown) => void
 }): React.JSX.Element | null {
   switch (field.type) {
@@ -295,6 +311,7 @@ function FilterValueInput({
     case 'number':
       return (
         <Input
+          autoFocus={autoFocus}
           type="number"
           className="h-8 text-sm"
           placeholder="Value"
@@ -367,6 +384,7 @@ function FilterValueInput({
     default:
       return (
         <Input
+          autoFocus={autoFocus}
           className="h-8 text-sm"
           placeholder="Value"
           value={typeof value === 'string' ? value : ''}

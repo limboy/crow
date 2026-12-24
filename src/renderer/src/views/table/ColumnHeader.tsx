@@ -1,9 +1,10 @@
-import { ChevronDown, Pin, PinOff } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, ChevronDown } from 'lucide-react'
 import type {
   AudioPlaybackConfig,
   AudioRepeatMode,
   AudioShuffleMode,
-  Field
+  Field,
+  SortRule
 } from '@shared/types'
 import {
   DropdownMenu,
@@ -18,7 +19,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
-import { fieldTypeInfo } from '@/lib/fields'
+import { fieldTypeInfo, sortLabels } from '@/lib/fields'
 import { cn } from '@/lib/utils'
 
 /** A column's heading: the field's name, its menu, and the resize handle. */
@@ -31,6 +32,9 @@ export function ColumnHeader({
   playback,
   onPlaybackChange,
   onEdit,
+  sort,
+  onSort,
+  onHide,
   onInsert,
   onMoveLeft,
   onMoveRight,
@@ -51,6 +55,12 @@ export function ColumnHeader({
   playback?: AudioPlaybackConfig
   onPlaybackChange: (playback: AudioPlaybackConfig) => void
   onEdit: () => void
+  /** Which way the view is sorted by this field, if it is. */
+  sort?: SortRule['direction']
+  /** Sorts by this field ahead of any others; undefined stops sorting by it. */
+  onSort: (direction: SortRule['direction'] | undefined) => void
+  /** Unset for the only field on show. */
+  onHide?: () => void
   /** Adds a field beside this one: 0 puts it to the left, 1 to the right. */
   onInsert: (offset: 0 | 1) => void
   /** Unset at the edge of the table, where there's nowhere to move to. */
@@ -67,8 +77,11 @@ export function ColumnHeader({
   onResizeStart: (event: React.MouseEvent) => void
 }): React.JSX.Element {
   const info = fieldTypeInfo(field.type)
+  const labels = sortLabels(field)
+  const SortIcon = sort === 'asc' ? ArrowUp : ArrowDown
   return (
     <th
+      aria-sort={sort && (sort === 'asc' ? 'ascending' : 'descending')}
       style={{
         width,
         minWidth: width,
@@ -87,6 +100,7 @@ export function ColumnHeader({
             <button className="flex h-full w-full items-center gap-1.5 px-2 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
               <info.icon className="size-3.5 shrink-0" />
               <span className="truncate">{field.name}</span>
+              {sort && <SortIcon className="size-3 shrink-0 text-foreground" />}
               <ChevronDown className="ml-auto size-3 shrink-0 opacity-50" />
             </button>
           }
@@ -101,6 +115,16 @@ export function ColumnHeader({
           {field.type === 'audio' && (
             <PlaybackItems playback={playback} onChange={onPlaybackChange} />
           )}
+          <DropdownMenuSeparator />
+          {(['asc', 'desc'] as const).map((direction) => (
+            <DropdownMenuItem
+              key={direction}
+              onClick={() => onSort(sort === direction ? undefined : direction)}
+            >
+              Sort {labels[direction]}
+              {sort === direction && <Check className="ml-auto" />}
+            </DropdownMenuItem>
+          ))}
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={() => onInsert(0)}>Insert left</DropdownMenuItem>
           <DropdownMenuItem onClick={() => onInsert(1)}>Insert right</DropdownMenuItem>
@@ -120,21 +144,20 @@ export function ColumnHeader({
               <DropdownMenuSeparator />
               {onFreezeToHere && (
                 <DropdownMenuItem onClick={onFreezeToHere}>
-                  <Pin className="size-3.5" />
                   {isLastFrozen ? 'Frozen here' : 'Freeze up to here'}
                 </DropdownMenuItem>
               )}
               {frozen && onUnfreeze && (
                 <DropdownMenuItem onClick={onUnfreeze}>
-                  <PinOff className="size-3.5" />
                   Unfreeze columns
                 </DropdownMenuItem>
               )}
             </>
           )}
+          {(onHide || onDelete) && <DropdownMenuSeparator />}
+          {onHide && <DropdownMenuItem onClick={onHide}>Hide field</DropdownMenuItem>}
           {onDelete && (
             <>
-              <DropdownMenuSeparator />
               <DropdownMenuItem variant="destructive" onClick={onDelete}>
                 Delete field
               </DropdownMenuItem>

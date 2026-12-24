@@ -648,7 +648,12 @@ export function FieldDialog({
                     <DropdownMenu>
                       <DropdownMenuTrigger
                         render={
-                          <Button variant="outline" size="icon" className="size-8 shrink-0">
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            className="size-8 shrink-0"
+                            aria-label={`Color of ${choice.name}`}
+                          >
                             <span
                               className={cn(
                                 'size-3 rounded-full',
@@ -689,6 +694,7 @@ export function FieldDialog({
                       variant="ghost"
                       size="icon"
                       className="size-8 shrink-0 text-muted-foreground"
+                      aria-label={`Remove ${choice.name}`}
                       onClick={() => setChoices((prev) => prev.filter((c) => c.id !== choice.id))}
                     >
                       <X />
@@ -712,6 +718,7 @@ export function FieldDialog({
                     variant="outline"
                     size="icon"
                     className="size-8 shrink-0"
+                    aria-label="Add option"
                     onClick={addChoice}
                     disabled={!newChoice.trim()}
                   >

@@ -11,6 +11,9 @@ import {
 import { summaryOption, summaryOptions, summaryValue } from '@/lib/summary'
 import { cn } from '@/lib/utils'
 
+/** Short enough for the row-number column: 950, 12K. */
+const COUNT_FORMAT = new Intl.NumberFormat('en-US', { notation: 'compact' })
+
 /**
  * The bar under the table: one footer cell per visible column, each showing a
  * statistic over the records the view currently displays and opening a menu to
@@ -59,11 +62,16 @@ export function SummaryBar({
       ref={scrollRef}
       className="shrink-0 overflow-hidden border-t bg-muted/40 text-[13px]"
     >
-      <div className="flex min-w-full">
+      {/* As wide as its cells: a sticky cell can't leave the box it's in, so in
+          one only as wide as the window the frozen cells would scroll away. */}
+      <div className="flex w-max min-w-full">
         <div
           style={{ width: gutterWidth, minWidth: gutterWidth }}
-          className="sticky left-0 z-[2] h-8 shrink-0 border-r bg-[color-mix(in_oklch,var(--muted)_40%,var(--background))]"
-        />
+          title={`${records.length.toLocaleString()} ${records.length === 1 ? 'record' : 'records'}`}
+          className="sticky left-0 z-[2] flex h-8 shrink-0 items-center justify-center border-r bg-[color-mix(in_oklch,var(--muted)_40%,var(--background))] text-xs tabular-nums text-muted-foreground"
+        >
+          {COUNT_FORMAT.format(records.length)}
+        </div>
         {fields.map((field, index) => (
           <SummaryCell
             key={field.id}
@@ -140,7 +148,7 @@ function SummaryCell({
                   <span className="truncate tabular-nums">{text}</span>
                 </>
               ) : (
-                <span className="flex items-center gap-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">
+                <span className="flex items-center gap-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
                   <ChevronDown className="size-3 shrink-0 rotate-180" />
                   Summary
                 </span>

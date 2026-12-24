@@ -5,6 +5,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { ValueEditor } from '@/components/editors/ValueEditor'
+import { confirmDeleteRecords } from '@/lib/confirm'
 import { cellValue, displayValue, fieldTypeInfo } from '@/lib/fields'
 import { viewCoverImage } from '@/lib/imageAspect'
 import * as ops from '@/lib/ops'
@@ -51,6 +52,13 @@ export function RecordSheet({
     record && titleField && !titleIsPath
       ? displayValue(titleField, cellValue(titleField, record), tables)
       : ''
+
+  const deleteRecord = async (id: string): Promise<void> => {
+    if (!(await confirmDeleteRecords())) return
+    update((p) => ops.deleteRecord(p, id))
+    if (onBack) onBack()
+    else onClose()
+  }
 
   return (
     <Sheet open={record !== undefined} onOpenChange={(open) => !open && onClose()}>
@@ -122,11 +130,7 @@ export function RecordSheet({
                 variant="outline"
                 size="sm"
                 className="text-destructive hover:text-destructive"
-                onClick={() => {
-                  update((p) => ops.deleteRecord(p, record.id))
-                  if (onBack) onBack()
-                  else onClose()
-                }}
+                onClick={() => void deleteRecord(record.id)}
               >
                 <Trash2 data-slot="icon" />
                 Delete record

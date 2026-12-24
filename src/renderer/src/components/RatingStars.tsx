@@ -22,7 +22,7 @@ export function RatingStars({
           <Star
             className={cn(
               'size-3.5',
-              filled ? 'fill-amber-400 text-amber-400' : 'text-muted-foreground'
+              filled ? 'fill-amber-400 text-amber-400' : 'text-muted-foreground/45'
             )}
           />
         )
@@ -30,6 +30,7 @@ export function RatingStars({
           <button
             key={n}
             type="button"
+            aria-label={`${n} star${n === 1 ? '' : 's'}`}
             onClick={(e) => {
               e.stopPropagation()
               // Clicking the currently-topmost filled star clears the rating,

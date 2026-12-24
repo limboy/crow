@@ -61,8 +61,8 @@ export function DashboardView({
   // Every chart's own aggregation memo keys off this array, so it has to be
   // the same array between renders that didn't change the filters.
   const records = useMemo(
-    () => applyFilters(table.records, config.filters, table.fields, config.filterMatch, today),
-    [table.records, table.fields, config.filters, config.filterMatch, today]
+    () => applyFilters(table.records, config.filters, table.fields, config.filterMatch, today, tables),
+    [table.records, table.fields, config.filters, config.filterMatch, today, tables]
   )
 
   const patchConfig = (patch: Partial<DashboardViewType['config']>): void => {

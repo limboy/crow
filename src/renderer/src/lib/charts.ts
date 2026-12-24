@@ -476,7 +476,7 @@ export function chartData(
   const valueField = fields.find((f) => f.id === spec.valueFieldId)
   if (chartIssue(spec, fields)) return EMPTY_DATA
 
-  records = applyFilters(records, spec.filters ?? [], fields, spec.filterMatch ?? 'all', today)
+  records = applyFilters(records, spec.filters ?? [], fields, spec.filterMatch ?? 'all', today, tables)
   const grain = spec.dateGrain ?? 'month'
   const chronological = isDateGroupField(groupField)
   const requestedPageField = fields.find((f) => f.id === spec.pageByFieldId)

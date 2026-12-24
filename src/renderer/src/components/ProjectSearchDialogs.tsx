@@ -90,7 +90,7 @@ export function ProjectCommandPalette({
         <CommandList>
           {records.length === 0 && <CommandEmpty>Nothing found.</CommandEmpty>}
 
-          <CommandGroup heading={`Tables in ${name}`}>
+          <CommandGroup heading="Tables">
             {tables.map((table) => (
               <CommandItem
                 key={table.id}
@@ -101,12 +101,11 @@ export function ProjectCommandPalette({
               >
                 <Table2 />
                 <span className="truncate">{table.name}</span>
-                <CommandShortcut>{name}</CommandShortcut>
               </CommandItem>
             ))}
           </CommandGroup>
 
-          <CommandGroup heading={`Views in ${name}`}>
+          <CommandGroup heading="Views">
             {tables.flatMap((table) =>
               table.views.map((view) => {
                 const Icon = VIEW_ICONS[view.type]
@@ -120,7 +119,7 @@ export function ProjectCommandPalette({
                   >
                     <Icon />
                     <span className="truncate">{view.name}</span>
-                    <CommandShortcut>{table.name}</CommandShortcut>
+                    <CommandShortcut className="tracking-normal">{table.name}</CommandShortcut>
                   </CommandItem>
                 )
               })
@@ -145,7 +144,7 @@ export function ProjectCommandPalette({
                       <span className="truncate text-xs text-muted-foreground">{hit.context}</span>
                     )}
                   </span>
-                  <CommandShortcut className="shrink-0 pl-2">{hit.tableName}</CommandShortcut>
+                  <CommandShortcut className="shrink-0 pl-2 tracking-normal">{hit.tableName}</CommandShortcut>
                 </CommandItem>
               ))}
             </CommandGroup>

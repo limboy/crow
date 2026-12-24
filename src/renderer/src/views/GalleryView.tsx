@@ -3,6 +3,7 @@ import { Image as ImageIcon, Plus } from 'lucide-react'
 import type { ChoiceColor, Field, ImageAspectRatio, Table, RecordRow, View } from '@shared/types'
 import { Button } from '@/components/ui/button'
 import { FieldDialog } from '@/components/FieldDialog'
+import { NoMatches } from '@/components/NoMatches'
 import { ValueDisplay } from '@/components/ValueDisplay'
 import { getFindCardState, useViewFind, ViewFindControl } from '@/components/ViewFind'
 import { ColorPopover } from '@/components/toolbar/ColorPopover'
@@ -157,6 +158,9 @@ export function GalleryView({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        {derived.length === 0 && table.records.length > 0 && (
+          <NoMatches className="mb-4" onClear={() => patchConfig({ filters: [] })} />
+        )}
         <div className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-4">
           {derived.slice(0, count).map((record) => {
             const found = getFindCardState(find, record.id, cardFields)

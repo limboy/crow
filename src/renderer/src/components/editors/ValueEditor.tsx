@@ -6,6 +6,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { calendarDay } from '@/lib/calendarFocus'
 import { choiceById, choicesByIds, displayValue, linkedRecords, recordLabel } from '@/lib/fields'
 import { useProjectTables, useRecordActions, useRelationTable } from '@/lib/relations'
 import { ValueDisplay } from '@/components/ValueDisplay'
@@ -172,7 +173,7 @@ function DateValueEditor({
           </Button>
         }
       />
-      <PopoverContent className="w-auto p-0" align="start">
+      <PopoverContent className="w-auto p-0" align="start" initialFocus={calendarDay}>
         <DateEditor
           value={value}
           range={field.dateRange}
