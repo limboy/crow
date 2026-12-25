@@ -308,7 +308,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
         onMouseDown={startResize}
         onDoubleClick={resetWidth}
         className={cn(
-          'absolute top-0 right-0 bottom-0 w-1 cursor-col-resize transition-colors hover:bg-ring/50',
+          'absolute top-0 right-0 bottom-0 w-1 cursor-col-resize transition-colors',
           resizing && 'bg-ring'
         )}
       />
