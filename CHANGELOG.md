@@ -6,6 +6,8 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 
 ## Unreleased
 
+## 4.3.0 - 2026-12-25
+
 - Move workspace documents to Trash directly from the sidebar.
 - Dropped `.crow` documents open in a new window instead of being added to the workspace.
 - Replaced "Add Document" with "Open Document" in the workspace sidebar menu.
