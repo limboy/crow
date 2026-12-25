@@ -6,7 +6,6 @@ import {
   FileText,
   Folder,
   FolderOpen,
-  FolderPlus,
   Plus
 } from 'lucide-react'
 import type { ContextMenuItem, WorkspaceDocumentItem, WorkspaceNode } from '@shared/types'
@@ -329,16 +328,13 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
                   })
                 }
               >
-                <FolderPlus />
                 Add Folder…
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => void window.api.openDocument()}>
-                <FolderOpen />
                 Open Document…
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={() => void window.api.newDocument()}>
-                <Plus />
                 New Document…
               </DropdownMenuItem>
             </DropdownMenuContent>
