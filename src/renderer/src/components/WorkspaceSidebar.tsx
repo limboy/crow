@@ -10,7 +10,7 @@ import {
   FolderPlus,
   Plus
 } from 'lucide-react'
-import type { ContextMenuItem, WorkspaceNode } from '@shared/types'
+import type { ContextMenuItem, WorkspaceDocumentItem, WorkspaceNode } from '@shared/types'
 import { UpdateButton } from '@/components/UpdateButton'
 import { Button } from '@/components/ui/button'
 import {
@@ -80,7 +80,8 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
     pickFolder,
     pickDocument,
     removeItem,
-    renameItem
+    renameItem,
+    trashDocument
   } = useWorkspace()
 
   const [width, setWidth] = useState<number>(readWidth)
@@ -152,6 +153,28 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
     setRenameValue(node.name)
     setRenameError(null)
     setRenameSubmitting(false)
+  }
+
+  const handleTrashDocument = async (node: WorkspaceDocumentItem): Promise<void> => {
+    const confirmed = await window.api.showConfirmDialog({
+      title: `Move “${node.name}” to Trash?`,
+      message: `Move “${node.name}” to Trash?`,
+      detail: 'You can restore it from the Trash.',
+      confirmLabel: 'Move to Trash',
+      cancelLabel: 'Cancel',
+      destructive: true
+    })
+    if (!confirmed) return
+    const result = await trashDocument(node.path)
+    if (!result.ok) {
+      await window.api.showConfirmDialog({
+        alert: true,
+        destructive: true,
+        title: 'Move to Trash Failed',
+        message: `Couldn’t move “${node.name}” to Trash.`,
+        detail: result.error
+      })
+    }
   }
 
   const closeRename = (): void => {
@@ -358,6 +381,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
                     void createDocumentInFolder(folderPath)
                   }}
                   onRename={startRename}
+                  onTrashDocument={(doc) => void handleTrashDocument(doc)}
                   onRemoveTopLevel={(path) => void removeItem(path)}
                 />
               ))}
@@ -437,6 +461,7 @@ function WorkspaceTreeNode({
   onSelectDocument,
   onNewDocumentInFolder,
   onRename,
+  onTrashDocument,
   onRemoveTopLevel
 }: {
   node: WorkspaceNode
@@ -450,6 +475,7 @@ function WorkspaceTreeNode({
   onSelectDocument: (path: string, newWindow: boolean) => void
   onNewDocumentInFolder: (folderPath: string) => void
   onRename: (node: WorkspaceNode) => void
+  onTrashDocument: (node: WorkspaceDocumentItem) => void
   onRemoveTopLevel: (path: string) => void
 }): React.JSX.Element {
   const indent = 6 + depth * 14
@@ -544,6 +570,7 @@ function WorkspaceTreeNode({
                   onSelectDocument={onSelectDocument}
                   onNewDocumentInFolder={onNewDocumentInFolder}
                   onRename={onRename}
+                  onTrashDocument={onTrashDocument}
                   onRemoveTopLevel={onRemoveTopLevel}
                 />
               ))
@@ -579,6 +606,12 @@ function WorkspaceTreeNode({
       if (items.length > 0) items.push({ id: 'sep', label: '', type: 'separator' })
       items.push({ id: 'remove', label: 'Remove from Sidebar' })
     }
+    if (!node.missing) {
+      if (items.length > 0 && !isTopLevel) {
+        items.push({ id: 'sep-trash', label: '', type: 'separator' })
+      }
+      items.push({ id: 'trash', label: 'Move to Trash', danger: true })
+    }
     if (items.length === 0) return
     const action = await window.api.showContextMenu(items)
     if (action === 'open') onSelectDocument(node.path, false)
@@ -586,6 +619,7 @@ function WorkspaceTreeNode({
     else if (action === 'rename') onRename(node)
     else if (action === 'reveal') void window.api.revealWorkspaceItem(node.path)
     else if (action === 'remove') onRemoveTopLevel(node.path)
+    else if (action === 'trash') onTrashDocument(node)
   }
 
   return (

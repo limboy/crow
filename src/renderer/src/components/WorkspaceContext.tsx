@@ -16,7 +16,8 @@ import type {
   WorkspaceDropResult,
   WorkspaceNode,
   WorkspaceRenameResult,
-  WorkspaceState
+  WorkspaceState,
+  WorkspaceTrashResult
 } from '@shared/types'
 import { clearHistory } from '@/lib/history'
 import { releaseDocument } from '@/lib/saving'
@@ -59,6 +60,7 @@ export interface WorkspaceContextValue {
   pickDocument: () => Promise<WorkspaceAddResult>
   removeItem: (path: string) => Promise<void>
   renameItem: (path: string, newName: string) => Promise<WorkspaceRenameResult>
+  trashDocument: (path: string) => Promise<WorkspaceTrashResult>
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null)
@@ -235,6 +237,31 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
     []
   )
 
+  const trashDocument = useCallback(
+    async (path: string): Promise<WorkspaceTrashResult> => {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur()
+        await Promise.resolve()
+      }
+      const result = await window.api.trashWorkspaceDocument(path)
+      if (result.ok) {
+        setWorkspace(result.state)
+        if (result.closedCurrentId) {
+          if (currentDocumentId.current === result.closedCurrentId) {
+            currentDocumentId.current = null
+          }
+          releaseDocument(result.closedCurrentId)
+          clearHistory(result.closedCurrentId)
+          queryClient.removeQueries({ queryKey: ['project', result.closedCurrentId] })
+          setActiveDocumentPath(null)
+          navigate('/', { replace: true })
+        }
+      }
+      return result
+    },
+    [navigate, queryClient]
+  )
+
   const isInWorkspace = useCallback(
     (path: string) => containsDocumentPath(workspace.items, path),
     [workspace.items]
@@ -256,7 +283,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
       pickFolder,
       pickDocument,
       removeItem,
-      renameItem
+      renameItem,
+      trashDocument
     }),
     [
       standalone,
@@ -273,7 +301,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
       pickFolder,
       pickDocument,
       removeItem,
-      renameItem
+      renameItem,
+      trashDocument
     ]
   )
 

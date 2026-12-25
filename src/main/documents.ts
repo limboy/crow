@@ -168,6 +168,14 @@ export function clearRecentDocuments(): void {
   recentChanged()
 }
 
+function removeRecent(path: string): void {
+  const list = readRecent()
+  const next = list.filter((p) => p !== path)
+  if (next.length === list.length) return
+  writeRecent(next)
+  recentChanged()
+}
+
 /** Shows a recent document in Finder (or the platform's file manager). */
 function revealRecentDocument(path: string): void {
   if (readRecent().includes(path)) shell.showItemInFolder(path)
@@ -537,12 +545,60 @@ function bindWindowLifecycle(win: BrowserWindow): void {
   })
 
   win.on('closed', () => {
+    if (welcomeWin === win) welcomeWin = null
     const doc = docForWindow(win)
     if (!doc) return
     unwatchDocument(doc)
     docs.delete(doc.id)
     unregisterProjectDir(doc.id)
   })
+}
+
+/** Flushes and pauses file watching for a document about to be moved to Trash. */
+export async function pauseDocumentForTrash(
+  path: string
+): Promise<{ ok: true; doc?: Doc } | { ok: false; error: string }> {
+  const doc = docForPath(resolve(path))
+  if (!doc) return { ok: true }
+  if (doc.closing) return { ok: false, error: 'This document is currently closing.' }
+  await flushRenderer(doc.win)
+  unwatchDocument(doc)
+  return { ok: true, doc }
+}
+
+/** Restores file watching if moving a document to Trash failed. */
+export function resumeDocumentAfterTrashFailure(doc: Doc | undefined): void {
+  if (!doc || docs.get(doc.id) !== doc || doc.win.isDestroyed()) return
+  watchDocument(doc)
+}
+
+/** Cleans up document/recent state after a document has been moved to Trash.
+ *  Returns the document id if it was open in `senderWin` so the renderer can
+ *  return that window to the welcome screen. */
+export function finishDocumentAfterTrash(
+  path: string,
+  doc: Doc | undefined,
+  senderWin: BrowserWindow | null
+): string | undefined {
+  removeRecent(resolve(path))
+  if (!doc || docs.get(doc.id) !== doc) return undefined
+
+  unwatchDocument(doc)
+  docs.delete(doc.id)
+  unregisterProjectDir(doc.id)
+
+  if (senderWin && doc.win === senderWin) {
+    if (!doc.win.isDestroyed()) {
+      doc.win.setTitle('Crow')
+      if (process.platform === 'darwin') doc.win.setRepresentedFilename('')
+      welcomeWin = doc.win
+    }
+    return doc.id
+  }
+
+  doc.allowClose = true
+  if (!doc.win.isDestroyed()) doc.win.close()
+  return undefined
 }
 
 /** Documents on their way into a window of their own, by path. */

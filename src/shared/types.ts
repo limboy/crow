@@ -497,6 +497,10 @@ export type WorkspaceRenameResult =
   | { ok: true; state: WorkspaceState; path: string }
   | { ok: false; error: string }
 
+export type WorkspaceTrashResult =
+  | { ok: true; state: WorkspaceState; closedCurrentId?: string }
+  | { ok: false; error: string }
+
 export type SwitchDocumentResult =
   | { status: 'switched'; id: string; path: string }
   | { status: 'already-open'; id: string; path: string }
@@ -564,6 +568,8 @@ export interface Api {
   removeWorkspaceItem: (path: string) => Promise<WorkspaceState>
   /** Renames a workspace folder or `.crow` document on disk. */
   renameWorkspaceItem: (path: string, newName: string) => Promise<WorkspaceRenameResult>
+  /** Moves a workspace `.crow` document to Trash and updates open windows/state. */
+  trashWorkspaceDocument: (path: string) => Promise<WorkspaceTrashResult>
   /** Shows a workspace item in Finder / Explorer. */
   revealWorkspaceItem: (path: string) => Promise<void>
   /** Creates a new `.crow` document inside a workspace folder and switches to it. */
