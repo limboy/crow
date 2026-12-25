@@ -6,6 +6,8 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 
 ## Unreleased
 
+## 4.2.0 - 2026-12-25
+
 - Drag column headers to reorder columns in a table.
 - Press Space on a selected table cell to preview its full contents in a dialog.
 - Rename folders and documents directly from the workspace sidebar.
