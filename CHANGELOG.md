@@ -6,6 +6,11 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 
 ## Unreleased
 
+- Move workspace documents to Trash directly from the sidebar.
+- Dropped `.crow` documents open in a new window instead of being added to the workspace.
+- Replaced "Add Document" with "Open Document" in the workspace sidebar menu.
+- Faster table rendering and data processing.
+- The `crow` CLI now supports `version` (`--version`, `-v`) and installs into the first writable directory on `PATH`.
 - New cards on a Kanban board or in a gallery open right away, ready to fill in.
 - Kanban and gallery cards can be reached with Tab and opened with Enter or Space.
 - Fixed Enter saving a cell, name or option halfway through typing in Chinese, Japanese and other input methods.
