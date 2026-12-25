@@ -216,7 +216,8 @@ function ChartCard({
               {title}
             </h3>
           </div>
-          {chart.type !== 'metric' && (
+          {/* A chart left untitled is titled after its measure already. */}
+          {chart.type !== 'metric' && chart.name.trim() !== '' && (
             <p className="mt-0.5 truncate text-xs text-muted-foreground">{measure}</p>
           )}
         </div>

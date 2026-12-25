@@ -64,7 +64,7 @@ export function RecordSheet({
     <Sheet open={record !== undefined} onOpenChange={(open) => !open && onClose()}>
       <SheetContent className="w-[420px] gap-0 sm:max-w-[420px]">
         <SheetHeader className="gap-0.5 pb-3">
-          <div className="flex min-w-0 items-center gap-1.5 pr-8">
+          <div className="flex min-h-8 min-w-0 items-center gap-1.5 pr-8">
             {onBack && (
               <Button
                 variant="ghost"
@@ -124,7 +124,8 @@ export function RecordSheet({
             <Separator />
             <div className="flex items-center justify-between p-4">
               <span className="text-xs text-muted-foreground">
-                Created {new Date(record.createdAt).toLocaleDateString()}
+                Created {' '}
+                {new Date(record.createdAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}
               </span>
               <Button
                 variant="outline"

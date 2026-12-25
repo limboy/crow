@@ -28,7 +28,7 @@ import * as ops from '@/lib/ops'
 import { useToday } from '@/lib/today'
 import type { TableUpdater } from '@/lib/queries'
 import { useGradualList } from '@/lib/useGradualList'
-import { cn } from '@/lib/utils'
+import { cn, openOnKey } from '@/lib/utils'
 
 type GalleryViewType = Extract<View, { type: 'gallery' }>
 
@@ -59,6 +59,15 @@ export function GalleryView({
       )
     )
   }
+
+  // Opened right away: a blank card says nothing, and with filters on it might
+  // not even be in view.
+  const addRecord = (): void =>
+    update((p) => {
+      const next = ops.addRecord(p)
+      onOpenRecord(next.records[next.records.length - 1].id)
+      return next
+    })
 
   // Tied to the data and the view's configuration, as in TableView, so that
   // opening a record or typing in find doesn't filter and sort all over again
@@ -191,7 +200,7 @@ export function GalleryView({
               // its height from it needs a tile-sized minimum of its own.
               derived.length === 0 && 'min-h-40'
             )}
-            onClick={() => update((p) => ops.addRecord(p))}
+            onClick={addRecord}
           >
             <Plus className="size-4" />
             New record
@@ -256,9 +265,11 @@ const GalleryCard = memo(function GalleryCard({
 
   return (
     <div
+      role="button"
+      tabIndex={0}
       data-find-active={active ? 'true' : undefined}
       className={cn(
-        'overflow-hidden rounded-lg border bg-card shadow-xs transition-shadow hover:shadow-md',
+        'overflow-hidden rounded-lg border bg-card shadow-xs outline-none transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring',
         accentColor && CARD_ACCENT_CLASSES[accentColor],
         // Cards otherwise stretch to their grid row, which is as tall as the
         // New record tile. A card that is nothing but its cover has no body to
@@ -269,6 +280,7 @@ const GalleryCard = memo(function GalleryCard({
         active && 'ring-find-highlight'
       )}
       onClick={() => onOpen(record.id)}
+      onKeyDown={openOnKey(() => onOpen(record.id))}
     >
       {coverField && (
         <div

@@ -2,6 +2,11 @@
 @import 'tw-animate-css';
 
 @custom-variant dark (&:is(.dark *));
+/* The shadcn components style by orientation with these; Base UI spells it as
+   the value of one attribute. Without them a separator has no thickness and a
+   scrollbar no width. */
+@custom-variant data-horizontal (&[data-orientation='horizontal']);
+@custom-variant data-vertical (&[data-orientation='vertical']);
 
 :root {
   --background: oklch(1 0 0);

@@ -4,7 +4,7 @@ import { AudioPlayer } from '@/components/AudioPlayer'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useFileDrop } from '@/lib/useFileDrop'
-import { cn } from '@/lib/utils'
+import { cn, isSubmitKey } from '@/lib/utils'
 
 export function AudioEditor({
   projectId,
@@ -82,7 +82,7 @@ export function AudioEditor({
           placeholder="Or paste an audio URL"
           value={urlDraft}
           onChange={(e) => setUrlDraft(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && applyUrl()}
+          onKeyDown={(e) => isSubmitKey(e) && applyUrl()}
         />
         {urlDraft.trim() && (
           <Button size="sm" variant="secondary" onClick={applyUrl}>

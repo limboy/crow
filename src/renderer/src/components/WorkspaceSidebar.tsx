@@ -30,7 +30,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { useWorkspace } from '@/components/WorkspaceContext'
 import { isMac } from '@/lib/format'
-import { cn } from '@/lib/utils'
+import { cn, isSubmitKey } from '@/lib/utils'
 
 const WIDTH_KEY = 'crow.sidebar.width'
 const COLLAPSED_KEY = 'crow.sidebar.collapsed'
@@ -427,7 +427,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
                 if (renameError) setRenameError(null)
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) void commitRename()
+                if (isSubmitKey(e)) void commitRename()
               }}
             />
             {renameError && <p className="text-xs text-destructive">{renameError}</p>}

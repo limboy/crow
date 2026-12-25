@@ -205,7 +205,7 @@ export function ViewFindControl({
             variant="ghost"
             size="icon-sm"
             className={cn(
-              'shrink-0 focus-visible:border-transparent focus-visible:ring-0',
+              'shrink-0 text-muted-foreground focus-visible:border-transparent focus-visible:ring-0',
               className
             )}
             title={`Find in view (${keys})`}
@@ -225,6 +225,7 @@ export function ViewFindControl({
             value={find.query}
             onChange={(event) => find.setQuery(event.target.value)}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return
               if (event.key === 'Escape') {
                 event.preventDefault()
                 find.closeFind()

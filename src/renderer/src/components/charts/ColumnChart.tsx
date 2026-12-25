@@ -48,8 +48,8 @@ export function ColumnChart({
   const showCapLabels = plotWidth > 0 && band >= widest + 6
 
   return (
-    // Headroom for the cap labels and the topmost tick, both of which sit
-    // above the plot box.
+    // Headroom for the cap labels, which sit above the plot box when a column
+    // reaches the top of it.
     <div className="flex flex-col pt-4">
       <div className="flex">
         <div
@@ -59,7 +59,7 @@ export function ColumnChart({
           {ticks.map((tick) => (
             <span
               key={tick}
-              className="absolute right-1.5 -translate-y-1/2 tabular-nums"
+              className="absolute right-1.5 translate-y-1/2 leading-none tabular-nums"
               style={{ bottom: `${((tick - min) / span) * 100}%` }}
             >
               {formatCompact(tick)}

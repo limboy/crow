@@ -68,7 +68,7 @@ import { isMac } from '@/lib/format'
 import { useToday } from '@/lib/today'
 import { useRevealActive } from '@/lib/useRevealActive'
 import { useVideoPosterBackfill } from '@/lib/videoPoster'
-import { cn, isTextEntry } from '@/lib/utils'
+import { cn, isSubmitKey, isTextEntry } from '@/lib/utils'
 
 export const VIEW_ICONS: Record<ViewType, LucideIcon> = {
   table: Table2,
@@ -187,7 +187,7 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
             >
               {project.name}
             </span>
-            <Separator orientation="vertical" className="mx-1 !h-4" />
+            <Separator orientation="vertical" className="mx-1 !h-4 !self-center" />
             <TableTabs
               project={project}
               activeTableId={activeTable?.id}
@@ -195,7 +195,7 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
               update={updateProject}
             />
             <div className="flex-1" />
-            <Separator orientation="vertical" className="mr-1 !h-4" />
+            <Separator orientation="vertical" className="mr-1 !h-4 !self-center" />
             <HistoryButtons history={history} />
           </PageHeader>
 
@@ -465,6 +465,7 @@ function TableTabs({
             >
               <button
                 className={cn('flex h-full items-center pl-2', active ? 'pr-0.5' : 'pr-2')}
+                aria-current={active ? 'true' : undefined}
                 onClick={() => onSelect(table.id)}
                 onDoubleClick={() => startRename(table)}
               >
@@ -549,7 +550,7 @@ function TableTabs({
             value={renameValue}
             onFocus={(e) => e.target.select()}
             onChange={(e) => setRenameValue(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && commitRename()}
+            onKeyDown={(e) => isSubmitKey(e) && commitRename()}
           />
           <DialogFooter>
             <Button variant="outline" onClick={() => setRenameTable(null)}>
@@ -658,6 +659,7 @@ function ViewTabs({
             >
               <button
                 className={cn('flex h-full items-center gap-1.5 pl-2', active ? 'pr-0.5' : 'pr-2')}
+                aria-current={active ? 'true' : undefined}
                 onClick={() => onSelect(view.id)}
                 onDoubleClick={() => startRename(view)}
               >
@@ -746,7 +748,7 @@ function ViewTabs({
             value={renameValue}
             onFocus={(e) => e.target.select()}
             onChange={(e) => setRenameValue(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && commitRename()}
+            onKeyDown={(e) => isSubmitKey(e) && commitRename()}
           />
           <DialogFooter>
             <Button variant="outline" onClick={() => setRenameView(null)}>

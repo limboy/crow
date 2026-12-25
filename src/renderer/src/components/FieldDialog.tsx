@@ -69,7 +69,7 @@ import {
 } from '@/lib/fields'
 import { useProjectTables } from '@/lib/relations'
 import { useToday } from '@/lib/today'
-import { cn } from '@/lib/utils'
+import { cn, isSubmitKey } from '@/lib/utils'
 
 const uuid = (): string => crypto.randomUUID()
 const DEFAULT_OPTION = '__default__'
@@ -356,7 +356,7 @@ export function FieldDialog({
               autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && !isFormula && handleSubmit()}
+              onKeyDown={(e) => isSubmitKey(e) && !isFormula && handleSubmit()}
               placeholder="Field name"
             />
           </div>
@@ -708,7 +708,7 @@ export function FieldDialog({
                     value={newChoice}
                     onChange={(e) => setNewChoice(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
+                      if (isSubmitKey(e)) {
                         e.preventDefault()
                         addChoice()
                       }

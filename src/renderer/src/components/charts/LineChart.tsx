@@ -74,7 +74,7 @@ export function LineChart({
   const labelStep = Math.ceil(buckets.length / MAX_AXIS_LABELS)
 
   return (
-    // Headroom for the topmost tick label, which sits above the plot box.
+    // Headroom for the topmost tick label, half of which is above the plot box.
     <div className="flex flex-col pt-3">
       <div className="flex">
         <div
@@ -84,7 +84,7 @@ export function LineChart({
           {ticks.map((tick) => (
             <span
               key={tick}
-              className="absolute right-1.5 -translate-y-1/2 tabular-nums"
+              className="absolute right-1.5 translate-y-1/2 leading-none tabular-nums"
               style={{ bottom: `${((tick - min) / span) * 100}%` }}
             >
               {formatCompact(tick)}

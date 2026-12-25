@@ -203,3 +203,15 @@ test('lookups and rollups are filled in for show, and convert to what they show'
   assert.deepEqual(table.records.map((r) => r.values.avg), [1.5, undefined, undefined])
   assert.equal(lost, 0)
 })
+
+test('setting a value a record already has changes nothing', () => {
+  const table = column({ type: 'multiSelect' }, ['a', 'b'], undefined)
+  // The very same table is how an edit says there's nothing to save or undo.
+  assert.equal(ops.setRecordValue(table, 'r0', 'f', ['a', 'b']), table)
+  assert.equal(ops.setRecordValue(table, 'r1', 'f', undefined), table)
+  assert.equal(ops.setRecordValue(table, 'missing', 'f', ['a']), table)
+
+  const changed = ops.setRecordValue(table, 'r1', 'f', ['a'])
+  assert.deepEqual(values(changed), [['a', 'b'], ['a']])
+  assert.equal(changed.records[0], table.records[0])
+})

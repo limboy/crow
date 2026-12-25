@@ -224,18 +224,15 @@ export function duplicateRecord(table: Table, recordId: string): Table {
   return { ...table, records }
 }
 
+/** Changes one field on one record. A record that already has the value is left
+ *  as it is, so leaving a cell without typing in it isn't an edit. */
 export function setRecordValue(
   table: Table,
   recordId: string,
   fieldId: string,
   value: unknown
 ): Table {
-  return {
-    ...table,
-    records: table.records.map((r) =>
-      r.id === recordId ? { ...r, values: { ...r.values, [fieldId]: value } } : r
-    )
-  }
+  return setRecordsValue(table, [recordId], fieldId, value)
 }
 
 /** `add` and `remove` are for fields that hold several values. */

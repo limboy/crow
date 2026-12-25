@@ -29,6 +29,7 @@ import {
   DialogDescription
 } from '@/components/ui/dialog'
 import { recordLabel } from '@/lib/fields'
+import { cn } from '@/lib/utils'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 
 /**
@@ -181,7 +182,13 @@ export function ChartFigure({
   }
 
   return (
-    <div className="flex flex-col gap-2">
+    <div
+      className={cn(
+        'flex flex-col gap-2',
+        // A ring has no baseline to stand on, so it sits in the middle of the card.
+        spec.type === 'donut' && !showTable && 'flex-1 justify-center'
+      )}
+    >
       {showTable ? (
         <ChartTable
           buckets={data.buckets}

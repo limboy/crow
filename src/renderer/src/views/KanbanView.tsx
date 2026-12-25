@@ -54,7 +54,7 @@ import { useToday } from '@/lib/today'
 import { useProjectTables } from '@/lib/relations'
 import type { TableUpdater } from '@/lib/queries'
 import { useGradualList } from '@/lib/useGradualList'
-import { cn } from '@/lib/utils'
+import { cn, openOnKey } from '@/lib/utils'
 
 type KanbanViewType = Extract<View, { type: 'kanban' }>
 
@@ -232,7 +232,12 @@ export function KanbanView({
           onClear={() => patchConfig({ filters: [] })}
         />
       )}
-      <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
+      <DndContext
+        sensors={sensors}
+        accessibility={{ screenReaderInstructions: { draggable: 'Press Enter to open the record.' } }}
+        onDragStart={handleDragStart}
+        onDragEnd={handleDragEnd}
+      >
         <ScrollArea className="min-h-0 flex-1">
           <div className="flex h-full items-start gap-3 p-3">
             {groups.map((group) => (
@@ -248,12 +253,15 @@ export function KanbanView({
                 findFields={findFields}
                 onOpenRecord={onOpenRecord}
                 onAddCard={() =>
-                  update((p) =>
-                    ops.addRecord(
+                  // Opened right away, as a blank card says nothing.
+                  update((p) => {
+                    const next = ops.addRecord(
                       p,
                       group.key === UNCATEGORIZED ? {} : { [groupField.id]: group.key }
                     )
-                  )
+                    onOpenRecord(next.records[next.records.length - 1].id)
+                    return next
+                  })
                 }
               />
             ))}
@@ -448,10 +456,23 @@ function cardTitle(field: Field | undefined, record: RecordRow, tables: Table[])
 /** Renders again whenever a drag starts, ends or crosses a column, which is
  *  why the card inside is memoized. */
 function DraggableCard(props: KanbanCardProps): React.JSX.Element {
-  const { setNodeRef, attributes, listeners, isDragging } = useDraggable({ id: props.record.id })
+  const { onOpen } = props
+  const { setNodeRef, attributes, listeners, isDragging } = useDraggable({
+    id: props.record.id,
+    attributes: { roleDescription: 'card' }
+  })
 
   return (
-    <div ref={setNodeRef} {...attributes} {...listeners} className={cn(isDragging && 'opacity-40')}>
+    <div
+      ref={setNodeRef}
+      {...attributes}
+      {...listeners}
+      onKeyDown={onOpen && openOnKey(() => onOpen(props.record.id))}
+      className={cn(
+        'rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        isDragging && 'opacity-40'
+      )}
+    >
       <KanbanCard {...props} />
     </div>
   )

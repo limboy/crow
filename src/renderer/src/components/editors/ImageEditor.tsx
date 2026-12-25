@@ -6,7 +6,7 @@ import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui
 import { Input } from '@/components/ui/input'
 import { imageAspectRatioInfo } from '@/lib/imageAspect'
 import { useFileDrop } from '@/lib/useFileDrop'
-import { cn } from '@/lib/utils'
+import { cn, isSubmitKey } from '@/lib/utils'
 
 export function ImageEditor({
   projectId,
@@ -103,7 +103,7 @@ export function ImageEditor({
           placeholder="Or paste an image URL"
           value={urlDraft}
           onChange={(e) => setUrlDraft(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && applyUrl()}
+          onKeyDown={(e) => isSubmitKey(e) && applyUrl()}
         />
         {urlDraft.trim() && (
           <Button size="sm" variant="secondary" onClick={applyUrl}>

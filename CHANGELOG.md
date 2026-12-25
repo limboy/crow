@@ -6,6 +6,15 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 
 ## Unreleased
 
+- New cards on a Kanban board or in a gallery open right away, ready to fill in.
+- Kanban and gallery cards can be reached with Tab and opened with Enter or Space.
+- Fixed Enter saving a cell, name or option halfway through typing in Chinese, Japanese and other input methods.
+- Fixed opening a cell and leaving it unchanged counting as an edit, which moved the record's last modified time and left an undo step that did nothing.
+- "New record" stays in view when a table is scrolled sideways.
+- A new chart can only be added once it has the fields it needs, and the numbers on a chart's axis line up with its gridlines.
+- The calendar's date and arrows stay in place in a narrow window.
+- Scrollbars show on Kanban boards and in the record panel, along with dividers that had gone missing.
+
 ## 4.2.0 - 2026-12-25
 
 - Drag column headers to reorder columns in a table.

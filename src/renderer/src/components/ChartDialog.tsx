@@ -35,6 +35,7 @@ import {
   aggregatesFor,
   canAggregate,
   canGroupBy,
+  chartIssue,
   chartTitle,
   isDateGroupField,
   tidyChart,
@@ -42,6 +43,7 @@ import {
 } from '@/lib/charts'
 import { FilterPopover } from '@/components/toolbar/FilterPopover'
 import { fieldTypeInfo } from '@/lib/fields'
+import { isSubmitKey } from '@/lib/utils'
 
 /** Bucket counts offered in the picker. */
 const LIMIT_OPTIONS = [4, 6, 8, 12, 20, 50]
@@ -83,7 +85,12 @@ export function ChartDialog({
   const chronological = isDateGroupField(groupField)
   const pagingByDate = grouped && !chronological && pageField !== undefined
 
+  // A new chart has to be able to draw something. One being edited may have lost
+  // a field it read, and can still be renamed or resized without it.
+  const missing = chart ? undefined : chartIssue(draft, fields)
+
   const handleSubmit = (): void => {
+    if (missing) return
     onSubmit(tidyChart(draft, fields))
     onOpenChange(false)
   }
@@ -103,7 +110,7 @@ export function ChartDialog({
               autoFocus
               value={draft.name}
               onChange={(e) => patch({ name: e.target.value })}
-              onKeyDown={(e) => e.key === 'Enter' && handleSubmit()}
+              onKeyDown={(e) => isSubmitKey(e) && handleSubmit()}
               placeholder={chartTitle({ ...draft, name: '' }, fields)}
             />
           </div>
@@ -242,14 +249,17 @@ export function ChartDialog({
           )}
 
           <div className="flex flex-col gap-1.5">
-            <FilterPopover
-              label="Chart filters"
-              fields={fields}
-              filters={draft.filters ?? []}
-              match={draft.filterMatch ?? 'all'}
-              onChange={(filters) => patch({ filters })}
-              onMatchChange={(filterMatch) => patch({ filterMatch })}
-            />
+            {/* Pulled out by the button's own padding, to line up with the labels. */}
+            <div className="-ml-2 flex">
+              <FilterPopover
+                label="Chart filters"
+                fields={fields}
+                filters={draft.filters ?? []}
+                match={draft.filterMatch ?? 'all'}
+                onChange={(filters) => patch({ filters })}
+                onMatchChange={(filterMatch) => patch({ filterMatch })}
+              />
+            </div>
             <p className="text-xs text-muted-foreground">
               Applied in addition to the dashboard filters.
             </p>
@@ -305,7 +315,9 @@ export function ChartDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={handleSubmit}>{chart ? 'Save' : 'Add chart'}</Button>
+          <Button disabled={missing !== undefined} title={missing} onClick={handleSubmit}>
+            {chart ? 'Save' : 'Add chart'}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

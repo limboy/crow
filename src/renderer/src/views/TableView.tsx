@@ -1265,11 +1265,14 @@ export function TableView({
             <tr>
               <td colSpan={visibleFields.length + 2} className="p-0">
                 <button
-                  className="flex h-9 w-full items-center gap-1.5 px-3 text-[13px] text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
+                  className="flex h-9 w-full items-center px-3 text-[13px] text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
                   onClick={() => update((p) => ops.addRecord(p))}
                 >
-                  <Plus className="size-3.5" />
-                  New record
+                  {/* Stays put when the table is scrolled sideways. */}
+                  <span className="sticky left-3 flex items-center gap-1.5">
+                    <Plus className="size-3.5" />
+                    New record
+                  </span>
                 </button>
               </td>
             </tr>

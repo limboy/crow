@@ -7,7 +7,7 @@ import { videoFrom, videoLabel } from '@/lib/fields'
 import { imageAspectRatioInfo } from '@/lib/imageAspect'
 import { useFileDrop } from '@/lib/useFileDrop'
 import { captureVideoPoster } from '@/lib/videoPoster'
-import { cn } from '@/lib/utils'
+import { cn, isSubmitKey } from '@/lib/utils'
 
 export function VideoEditor({
   projectId,
@@ -152,7 +152,7 @@ export function VideoEditor({
           placeholder="Or paste a video URL"
           value={urlDraft}
           onChange={(e) => setUrlDraft(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && applyUrl()}
+          onKeyDown={(e) => isSubmitKey(e) && applyUrl()}
         />
         {urlDraft.trim() && (
           <Button size="sm" variant="secondary" onClick={applyUrl}>

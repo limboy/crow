@@ -376,7 +376,8 @@ function CellContent({
         const parsed = Number(draft)
         onChange(draft.trim() === '' || Number.isNaN(parsed) ? undefined : parsed)
       } else {
-        onChange(draft)
+        // Emptied, or never filled in: either way there's no value.
+        onChange(draft === '' ? undefined : draft)
       }
       onCommit(move)
     }
@@ -393,6 +394,8 @@ function CellContent({
           onChange={(e) => setDraft(e.target.value)}
           onBlur={() => commit()}
           onKeyDown={(e) => {
+            // Mid-composition, these keys belong to the input method.
+            if (e.nativeEvent.isComposing) return
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault()
               commit('down')
@@ -419,6 +422,8 @@ function CellContent({
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => commit()}
         onKeyDown={(e) => {
+          // Mid-composition, these keys belong to the input method.
+          if (e.nativeEvent.isComposing) return
           if (e.key === 'Enter') {
             e.preventDefault()
             commit(e.shiftKey ? 'up' : 'down')
