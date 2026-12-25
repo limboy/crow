@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { Paperclip, Play, Video } from 'lucide-react'
 import { isFormulaError } from '@shared/formula'
 import type { Field } from '@shared/types'
@@ -42,10 +43,13 @@ export function CellPreviewDialog({
   const empty = !field || isEmptyValue(field, value)
   const isMedia = field !== null && !empty && (field.type === 'image' || field.type === 'video')
   const info = field ? fieldTypeInfo(field.type) : null
+  const popupRef = useRef<HTMLDivElement>(null)
 
   return (
     <Dialog open={field !== null} onOpenChange={(open) => !open && onClose()}>
       <DialogContent
+        ref={popupRef}
+        initialFocus={popupRef}
         className={cn(
           'flex max-h-[85vh] flex-col gap-4',
           isMedia ? 'sm:max-w-3xl' : 'sm:max-w-xl'
