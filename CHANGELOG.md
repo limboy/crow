@@ -1,0 +1,34 @@
+# Changelog
+
+What's new in each version of Crow, written for the people who use it: this is
+what the app's update window shows. Add to **Unreleased** as changes are made;
+`npm version` turns it into the section of the version being released.
+
+## Unreleased
+
+- Updates open in a window of their own, with what's new in each version, how far the download has got, and the choice to install, wait or skip the version.
+- When an update is ready, an icon at the top of the sidebar says so.
+
+## 4.0.0 - 2026-12-25
+
+- **Workspace sidebar**: keep folders and documents at hand, and switch between documents without leaving the window.
+- **Formula fields**, computed from the other fields of a record.
+- **Lookups and rollups**: show a field of the linked records, or count, add up or average them.
+- **Relative date filters**, such as today, this week or the last 30 days.
+- **Bulk editing**: change a field of many records at once.
+- **Search the whole document** with ⌘K for tables, views and records.
+- Number formats, and sorting from a column's header.
+- Windows open where you left them.
+- The `crow` command can manage views and charts.
+
+## 3.1.7 - 2026-09-30
+
+- Show recent documents in Finder. The list follows documents that are renamed or deleted.
+
+## 3.1.6 - 2026-09-30
+
+- Names in the recent list stay readable next to long paths.
+
+## 3.1.5 - 2026-09-30
+
+- Fixed audio stopping after the first second.

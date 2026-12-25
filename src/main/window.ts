@@ -2,6 +2,7 @@ import { app, BrowserWindow, screen, shell } from 'electron'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
 import { isSafeLink } from './links'
+import { focusedAppWindow } from './updateWindow'
 import { fitBounds, readSavedWindow, writeSavedWindow, type Rect } from './windowBounds'
 
 const iconPath = join(__dirname, '../../build/icon.png')
@@ -12,7 +13,7 @@ const savedWindowPath = (): string => join(app.getPath('userData'), 'window.json
  *  `/project/<id>` for an open document. It takes the size of the window in
  *  front, a step down from it, or else the place the last one closed had. */
 export function createWindow(route = '/'): BrowserWindow {
-  const focusedWin = BrowserWindow.getFocusedWindow()
+  const focusedWin = focusedAppWindow()
   let bounds: Partial<Rect> = {}
   let maximized = false
   if (focusedWin) {

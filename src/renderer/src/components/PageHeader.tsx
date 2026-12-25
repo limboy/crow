@@ -8,7 +8,8 @@ import { cn } from '@/lib/utils'
  * Shared top bar for the routed pages. It doubles as the window's title bar,
  * so on macOS it leaves room for the traffic lights (and the stationary
  * sidebar toggle when the sidebar is collapsed), and it ends with the app-wide
- * controls: the update button (when one is ready).
+ * controls. That's the update icon, when a version is ready and the sidebar,
+ * where it otherwise goes, isn't showing.
  */
 export function PageHeader({
   children,
@@ -28,7 +29,7 @@ export function PageHeader({
       )}
     >
       {children}
-      <UpdateButton />
+      {(standalone || !sidebarOpen) && <UpdateButton className="ml-auto" />}
     </header>
   )
 }

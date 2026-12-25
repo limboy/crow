@@ -45,16 +45,17 @@ jobs:
       # in it. electron-builder uploads to a draft it finds by tag but never publishes
       # it, so the last step below does that once every asset is there.
       #
-      # --generate-notes has GitHub build the release body from the commits (and any
-      # PRs) since the previous release tag, so there's no separate changelog to
-      # maintain by hand.
+      # The release body is the version's section of CHANGELOG.md, which is also what
+      # the app's update window shows. A version without one fails here, before
+      # anything is built.
       - name: Ensure release exists
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="${GITHUB_REF_NAME}"
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$tag" --draft --repo "$GITHUB_REPOSITORY" --title "${tag#v}" --generate-notes
+            node scripts/changelog.mjs notes "${tag#v}" > "$RUNNER_TEMP/notes.md"
+            gh release create "$tag" --draft --repo "$GITHUB_REPOSITORY" --title "${tag#v}" --notes-file "$RUNNER_TEMP/notes.md"
           fi
 
       - name: Build and publish (macOS, Apple Silicon)

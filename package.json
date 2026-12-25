@@ -24,6 +24,8 @@
     "dist:mac": "npm run build && npm run build:quicklook && electron-builder --mac --arm64",
     "dist:win": "npm run build && electron-builder --win",
     "dist:linux": "npm run build && electron-builder --linux",
+    "preversion": "node scripts/changelog.mjs check",
+    "version": "node scripts/changelog.mjs release $npm_package_version && git add CHANGELOG.md",
     "test": "node --test tests/*.test.mjs",
     "test:dashboard": "node --test tests/dashboard.test.mjs",
     "test:table-selection": "node --test tests/table-selection.test.mjs"

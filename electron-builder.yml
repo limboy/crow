@@ -10,6 +10,8 @@ files:
   - '!out/quicklook/**'
   - '!out/cli/**'
   - '!src/*'
+  - '!scripts/*'
+  - '!CHANGELOG.md'
   - '!cli/*'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
   - '!vite.cli.config.ts'

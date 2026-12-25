@@ -56,31 +56,40 @@ approved a release before — get it per release.
    npm run build
    ```
 
-3. **Bump the version.** `npm version` updates `package.json`, commits, and creates
-   the `vX.Y.Z` tag in one step — don't hand-edit the version field:
+3. **Write the release notes.** They're the **Unreleased** section of `CHANGELOG.md`,
+   and users read them in the app's update window — so say what changed for someone
+   using Crow, not what changed in the code. Compare the section with what's actually
+   going out, add what's missing, show it to the user, and commit it:
+   ```bash
+   git log --oneline "$(git describe --tags --abbrev=0)"..HEAD
+   ```
+
+4. **Bump the version.** `npm version` updates `package.json`, turns **Unreleased** into
+   the section of the new version (`scripts/changelog.mjs`), commits, and creates
+   the `vX.Y.Z` tag in one step — don't hand-edit the version field. It refuses if
+   **Unreleased** is empty:
    ```bash
    npm version patch   # or: minor | major | 1.2.3
    ```
 
-4. **Push the commit and the tag together** (this is the confirmed, outward-facing
+5. **Push the commit and the tag together** (this is the confirmed, outward-facing
    step from above):
    ```bash
    git push --follow-tags
    ```
 
-5. **The workflow starts automatically** on the tag push. Watch it rather than
+6. **The workflow starts automatically** on the tag push. Watch it rather than
    guessing at timing:
    ```bash
    gh run watch $(gh run list --workflow=release.yml -L 1 --json databaseId -q '.[0].databaseId') --exit-status
    ```
-   It pre-creates a draft GitHub release with `gh release create --draft --generate-notes`
-   (release notes auto-built from the commits/PRs since the previous release — no
-   changelog to maintain by hand), runs the tests, builds on `macos-26`, runs
+   It runs the tests, builds on `macos-26`, pre-creates a draft GitHub release whose
+   text is the version's section of `CHANGELOG.md`, runs
    `electron-builder --mac --arm64 --publish always`, and uploads the `dmg`, the
    `zip`, and `latest-mac.yml` to that release. The last step publishes it — live the
    moment the run goes green, no manual step after.
 
-6. **Confirm it's live and hand the link to the user**:
+7. **Confirm it's live and hand the link to the user**:
    ```bash
    gh release view vX.Y.Z --web
    ```
@@ -89,7 +98,7 @@ approved a release before — get it per release.
 ## If the build fails or you need to redo it
 
 A failed run leaves nothing public: the release stays a draft until the last step.
-Fix the problem, delete the leftover draft and tag, and start over from step 3 —
+Fix the problem, delete the leftover draft and tag, and start over from step 4 —
 don't reuse the version number. Check that it really is still a draft first:
 ```bash
 gh release view vX.Y.Z --json isDraft,assets  # see what's actually out there
@@ -124,7 +133,8 @@ start there: `gh run view --log` shows what `electron-builder` uploaded or skipp
 Installed copies update themselves with `electron-updater` (`src/main/updater.ts`),
 which polls the public releases for `latest-mac.yml` and downloads the `zip` — so
 every release has to carry both, and a broken release reaches existing users, not
-just new downloads. Squirrel.Mac refuses updates to an unsigned app, which is one
+just new downloads. The release's text is shown in the update window, so correcting it
+on GitHub corrects it there too. Squirrel.Mac refuses updates to an unsigned app, which is one
 more reason signing has to keep working.
 
 ## Signing and notarization

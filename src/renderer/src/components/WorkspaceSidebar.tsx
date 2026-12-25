@@ -11,6 +11,7 @@ import {
   Plus
 } from 'lucide-react'
 import type { ContextMenuItem, WorkspaceNode } from '@shared/types'
+import { UpdateButton } from '@/components/UpdateButton'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -214,6 +215,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
             !sidebarOpen && 'opacity-0'
           )}
         >
+          {sidebarOpen && <UpdateButton />}
           <DropdownMenu>
             <DropdownMenuTrigger
               render={

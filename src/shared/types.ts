@@ -626,8 +626,44 @@ export interface Api {
   onProjectsChanged: (callback: () => void) => () => void
   /** Version of an already-downloaded update ready to install, if any. */
   getUpdateStatus: () => Promise<string | null>
-  /** Installs a downloaded update and restarts the app. */
-  installUpdate: () => Promise<void>
-  /** Fires once an update has finished downloading in the background; returns unsubscribe. */
-  onUpdateReady: (callback: (version: string) => void) => () => void
+  /** Opens the update window, which shows what's new and installs it. */
+  showUpdate: () => Promise<void>
+  /** Fires with the version once an update has finished downloading in the
+   *  background, and with null once it's no longer on offer (it was skipped,
+   *  say); returns unsubscribe. */
+  onUpdateReady: (callback: (version: string | null) => void) => () => void
+}
+
+/** What's new in one version, as the HTML GitHub renders a release's text to. */
+export interface ReleaseNote {
+  version: string
+  html: string
+}
+
+/** A newer version, with the notes of every one since the installed version. */
+interface AvailableUpdate {
+  version: string
+  notes: ReleaseNote[]
+}
+
+export type UpdateState =
+  | { phase: 'idle' }
+  | { phase: 'checking' }
+  /** Checked, and there's nothing newer. */
+  | { phase: 'latest' }
+  | ({ phase: 'downloading'; percent: number } & AvailableUpdate)
+  | ({ phase: 'ready' } & AvailableUpdate)
+  | ({ phase: 'installing' } & AvailableUpdate)
+  | { phase: 'error'; message: string }
+
+/** `window.updateApi`, which only the update window has. */
+export interface UpdateApi {
+  get: () => Promise<{ state: UpdateState; installed: string }>
+  onState: (callback: (state: UpdateState) => void) => () => void
+  /** Saves open documents, installs the downloaded version and relaunches. */
+  install: () => Promise<void>
+  /** Closes the window and stops offering this version. */
+  skip: () => Promise<void>
+  retry: () => Promise<void>
+  close: () => Promise<void>
 }

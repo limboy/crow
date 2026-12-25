@@ -11,7 +11,13 @@ export default defineConfig({
       }
     }
   },
-  preload: {},
+  preload: {
+    build: {
+      rollupOptions: {
+        input: { index: resolve('src/preload/index.ts'), update: resolve('src/preload/update.ts') }
+      }
+    }
+  },
   renderer: {
     resolve: {
       alias: {
@@ -19,6 +25,14 @@ export default defineConfig({
         '@shared': resolve('src/shared')
       }
     },
-    plugins: [react(), tailwindcss()]
+    plugins: [react(), tailwindcss()],
+    build: {
+      rollupOptions: {
+        input: {
+          index: resolve('src/renderer/index.html'),
+          update: resolve('src/renderer/update.html')
+        }
+      }
+    }
   }
 })

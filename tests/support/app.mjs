@@ -21,7 +21,8 @@ export async function loadApp(...paths) {
       alias: {
         '@': join(root, 'src/renderer/src'),
         '@shared': join(root, 'src/shared'),
-        electron: join(root, 'tests/support/electron.mjs')
+        electron: join(root, 'tests/support/electron.mjs'),
+        'electron-updater': join(root, 'tests/support/electron-updater.mjs')
       }
     }
   })

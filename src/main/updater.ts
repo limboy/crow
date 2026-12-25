@@ -1,94 +1,171 @@
-import { app, BrowserWindow, dialog } from 'electron'
-import { autoUpdater, type UpdateInfo } from 'electron-updater'
+import { app, BrowserWindow, ipcMain } from 'electron'
+import { readFileSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { autoUpdater } from 'electron-updater'
+import type { UpdateState } from '@shared/types'
 import { settleAll } from './documents'
+import { releaseNotesOf } from './releaseNotes'
+import {
+  closeUpdateWindow,
+  isUpdateWindowOpen,
+  sendUpdateState,
+  showUpdateWindow
+} from './updateWindow'
 
 // How often to poll GitHub for a newer release while the app stays open.
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000 // 4 hours
 // Give the window a moment to open before the first network check.
 const INITIAL_CHECK_DELAY_MS = 10_000
 
-// Version of an update that has finished downloading and is ready to install.
-// Non-null is what the renderer uses to decide whether to show the update button.
-let readyVersion: string | null = null
+/**
+ * Where updating has got to. Background checks move it along silently: the
+ * only sign of one is the icon in the sidebar, once a version has downloaded.
+ * The update window shows it in full, whenever it's open.
+ */
+let state: UpdateState = { phase: 'idle' }
 
-function broadcast(channel: string, ...args: unknown[]): void {
+// Read through a call, so that TypeScript doesn't take it to be unchanged
+// after an `await`.
+const current = (): UpdateState => state
+
+function setState(next: UpdateState): void {
+  const before = getReadyUpdateVersion()
+  state = next
+  sendUpdateState(next)
+  const ready = getReadyUpdateVersion()
+  if (ready === before) return
   for (const win of BrowserWindow.getAllWindows()) {
-    win.webContents.send(channel, ...args)
+    if (!win.isDestroyed()) win.webContents.send('updater:ready', ready)
   }
 }
 
+/** Version of an update that has downloaded and can be installed. Non-null is
+ *  what the renderer uses to decide whether to show the update icon. */
 export function getReadyUpdateVersion(): string | null {
-  return readyVersion
+  return state.phase === 'ready' ? state.version : null
+}
+
+// ---------------------------------------------------------------------------
+// The version the user asked not to hear about
+// ---------------------------------------------------------------------------
+
+const settingsPath = (): string => join(app.getPath('userData'), 'updater.json')
+
+function readSkippedVersion(): string | null {
+  try {
+    const { skippedVersion } = JSON.parse(readFileSync(settingsPath(), 'utf-8'))
+    return typeof skippedVersion === 'string' ? skippedVersion : null
+  } catch {
+    return null // never skipped one
+  }
+}
+
+function writeSkippedVersion(skippedVersion: string | null): void {
+  if (readSkippedVersion() === skippedVersion) return
+  try {
+    writeFileSync(settingsPath(), JSON.stringify({ skippedVersion }))
+  } catch (err) {
+    console.error('[updater] could not save the skipped version', err)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Checking, downloading, installing
+// ---------------------------------------------------------------------------
+
+/**
+ * Looks for a newer version and downloads it. `manual` is for a check the user
+ * asked for, which also brings back a version they had skipped.
+ */
+export async function checkForUpdates(manual: boolean): Promise<void> {
+  const { phase } = current()
+  if (phase === 'downloading' || phase === 'installing') return
+  if (manual) {
+    writeSkippedVersion(null)
+    if (phase !== 'ready') setState({ phase: 'checking' })
+  }
+
+  try {
+    const result = await autoUpdater.checkForUpdates()
+    // A background check and a manual one can be waiting on the same answer.
+    const now = current()
+    if (now.phase === 'downloading' || now.phase === 'installing') return
+
+    if (!result?.isUpdateAvailable) {
+      if (now.phase === 'checking') setState({ phase: 'latest' })
+      return
+    }
+    const { version } = result.updateInfo
+    if (now.phase === 'ready' && now.version === version) return
+    if (version === readSkippedVersion()) return
+
+    const update = { version, notes: releaseNotesOf(result.updateInfo) }
+    setState({ phase: 'downloading', ...update, percent: 0 })
+    await autoUpdater.downloadUpdate()
+    setState({ phase: 'ready', ...update })
+  } catch (err) {
+    console.error('[updater] check failed:', err)
+    const { phase } = current()
+    // Whatever was already showing or ready is no worse for a failed check.
+    if (phase === 'checking' || phase === 'downloading') fail(err)
+  }
+}
+
+/** Says what went wrong if anyone is watching; the next check tries again. */
+function fail(err: unknown): void {
+  if (isUpdateWindowOpen()) {
+    setState({ phase: 'error', message: err instanceof Error ? err.message : String(err) })
+  } else {
+    setState({ phase: 'idle' })
+  }
+}
+
+/** "Check for Updates…" in the app menu: the same check, in the open. */
+export async function checkForUpdatesManually(): Promise<void> {
+  // The feed to check only exists in a packaged, signed build.
+  if (!app.isPackaged) {
+    setState({ phase: 'error', message: 'Updates are only available in the packaged app.' })
+    showUpdateWindow(current())
+    return
+  }
+  // One that's ready is shown as it is, rather than checked for again.
+  const checked = current().phase === 'ready' ? undefined : checkForUpdates(true)
+  showUpdateWindow(current())
+  await checked
 }
 
 export async function installReadyUpdate(): Promise<void> {
-  if (!readyVersion) return
+  const ready = current()
+  if (ready.phase !== 'ready') return
+  setState({ ...ready, phase: 'installing' })
   // Open documents are settled first: the install closes every window, and a
   // document window that hasn't settled would refuse to go.
-  if (!(await settleAll())) return
+  if (!(await settleAll())) {
+    setState(ready)
+    return
+  }
   // Installs the downloaded update and relaunches the app.
   autoUpdater.quitAndInstall()
 }
 
-function message(options: Electron.MessageBoxOptions): Promise<Electron.MessageBoxReturnValue> {
-  const win = BrowserWindow.getFocusedWindow()
-  return win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options)
+/** Stops offering this version; a newer one is offered as usual. */
+export function skipUpdate(): void {
+  const now = current()
+  if (now.phase !== 'ready') return
+  writeSkippedVersion(now.version)
+  setState({ phase: 'idle' })
+  closeUpdateWindow()
 }
 
-async function offerInstall(version: string): Promise<void> {
-  const { response } = await message({
-    type: 'info',
-    message: `Crow ${version} is ready to install`,
-    detail: 'Restart Crow now to finish updating?',
-    buttons: ['Restart and Install', 'Later'],
-    defaultId: 0,
-    cancelId: 1
-  })
-  if (response === 0) await installReadyUpdate()
-}
-
-/**
- * "Check for Updates…" in the app menu. Unlike the background check, it
- * reports every outcome, and once a new version has downloaded it offers to
- * install it right away (the title-bar Update button stays as the other way in).
- */
-export async function checkForUpdatesManually(): Promise<void> {
-  if (!app.isPackaged) {
-    await message({ type: 'info', message: 'Updates are only available in the packaged app.' })
-    return
-  }
-  if (readyVersion) return offerInstall(readyVersion)
-
-  try {
-    const result = await autoUpdater.checkForUpdates()
-    if (!result?.isUpdateAvailable) {
-      await message({
-        type: 'info',
-        message: 'You’re up to date',
-        detail: `Crow ${app.getVersion()} is the latest version.`
-      })
-      return
-    }
-    const version = result.updateInfo.version
-    void message({
-      type: 'info',
-      message: `Crow ${version} is available`,
-      detail: 'It’s downloading now. You’ll be asked to restart when it’s ready.'
-    })
-    await result.downloadPromise
-    // No download promise when a background check had already started one:
-    // wait for that one to land instead.
-    if (!readyVersion) {
-      await new Promise<void>((resolve) => autoUpdater.once('update-downloaded', () => resolve()))
-    }
-    await offerInstall(readyVersion ?? version)
-  } catch (err) {
-    await message({
-      type: 'warning',
-      message: 'Couldn’t check for updates',
-      detail: err instanceof Error ? err.message : String(err)
-    })
-  }
+export function registerUpdaterIpc(): void {
+  ipcMain.handle('updater:status', () => getReadyUpdateVersion())
+  ipcMain.handle('updater:show', () => checkForUpdatesManually())
+  // Only the update window's preload has these.
+  ipcMain.handle('update:get', () => ({ state: current(), installed: app.getVersion() }))
+  ipcMain.handle('update:install', () => installReadyUpdate())
+  ipcMain.handle('update:skip', () => skipUpdate())
+  ipcMain.handle('update:retry', () => checkForUpdatesManually())
+  ipcMain.handle('update:close', () => closeUpdateWindow())
 }
 
 export function initAutoUpdater(): void {
@@ -96,25 +173,25 @@ export function initAutoUpdater(): void {
   // exists in a packaged, signed build — there's nothing to check in dev.
   if (!app.isPackaged) return
 
-  autoUpdater.autoDownload = true
-  // Install is user-initiated (update button click), not forced on quit.
+  // `checkForUpdates` starts the download itself, so that a skipped version
+  // isn't fetched.
+  autoUpdater.autoDownload = false
+  // Install is user-initiated (the update window), not forced on quit.
   autoUpdater.autoInstallOnAppQuit = false
+  // Notes for every version since the installed one, not just the last.
+  autoUpdater.fullChangelog = true
 
-  autoUpdater.on('update-downloaded', (info: UpdateInfo) => {
-    readyVersion = info.version
-    broadcast('updater:ready', info.version)
+  autoUpdater.on('download-progress', ({ percent }) => {
+    const now = current()
+    if (now.phase === 'downloading') setState({ ...now, percent })
   })
 
   autoUpdater.on('error', (err) => {
     console.error('[updater] error:', err)
+    // Installing has no promise to reject: this is the only word of it failing.
+    if (current().phase === 'installing') fail(err)
   })
 
-  const check = (): void => {
-    autoUpdater.checkForUpdates().catch((err) => {
-      console.error('[updater] check failed:', err)
-    })
-  }
-
-  setTimeout(check, INITIAL_CHECK_DELAY_MS)
-  setInterval(check, CHECK_INTERVAL_MS)
+  setTimeout(() => void checkForUpdates(false), INITIAL_CHECK_DELAY_MS)
+  setInterval(() => void checkForUpdates(false), CHECK_INTERVAL_MS)
 }

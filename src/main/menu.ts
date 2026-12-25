@@ -1,6 +1,7 @@
-import { app, BrowserWindow, Menu, type MenuItemConstructorOptions } from 'electron'
+import { app, Menu, type MenuItemConstructorOptions } from 'electron'
 import { installCli } from './cli'
 import { checkForUpdatesManually } from './updater'
+import { focusedAppWindow as focused } from './updateWindow'
 import {
   clearRecentDocuments,
   getRecentDocuments,
@@ -23,7 +24,6 @@ import { pickWorkspaceFolder } from './workspace'
  */
 export function buildAppMenu(): Menu {
   const isMac = process.platform === 'darwin'
-  const focused = (): BrowserWindow | null => BrowserWindow.getFocusedWindow()
   const recent = getRecentDocuments()
   const checkForUpdatesItem: MenuItemConstructorOptions = {
     label: 'Check for Updates…',

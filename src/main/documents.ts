@@ -35,6 +35,7 @@ import {
   unregisterProjectDir,
   writeProjectAt
 } from './storage'
+import { focusedAppWindow } from './updateWindow'
 import { createWindow } from './window'
 
 /**
@@ -522,7 +523,7 @@ async function openDocumentAt(path: string): Promise<void> {
     return
   }
 
-  const prepared = await prepareDocument(path, BrowserWindow.getFocusedWindow() ?? welcomeWin)
+  const prepared = await prepareDocument(path, focusedAppWindow() ?? welcomeWin)
   if (!prepared) return
 
   const { project, path: resolvedPath } = prepared

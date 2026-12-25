@@ -144,9 +144,9 @@ const api: Api = {
     }
   },
   getUpdateStatus: () => ipcRenderer.invoke('updater:status'),
-  installUpdate: () => ipcRenderer.invoke('updater:install'),
-  onUpdateReady: (callback: (version: string) => void) => {
-    const listener = (_e: unknown, version: string): void => callback(version)
+  showUpdate: () => ipcRenderer.invoke('updater:show'),
+  onUpdateReady: (callback: (version: string | null) => void) => {
+    const listener = (_e: unknown, version: string | null): void => callback(version)
     ipcRenderer.on('updater:ready', listener)
     return () => {
       ipcRenderer.removeListener('updater:ready', listener)

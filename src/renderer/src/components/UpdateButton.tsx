@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react'
+import { CircleArrowUp } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 
 type PreviewListener = (version: string | null) => void
 const previewListeners = new Set<PreviewListener>()
@@ -12,9 +15,9 @@ if (import.meta.env.DEV) {
   }
 }
 
-export function UpdateButton(): React.JSX.Element | null {
+/** Shown once an update has downloaded; opens the window that installs it. */
+export function UpdateButton({ className }: { className?: string }): React.JSX.Element | null {
   const [version, setVersion] = useState<string | null>(null)
-  const [installing, setInstalling] = useState(false)
 
   useEffect(() => {
     window.api.getUpdateStatus().then(setVersion)
@@ -29,19 +32,17 @@ export function UpdateButton(): React.JSX.Element | null {
 
   if (!version) return null
 
-  const handleInstall = (): void => {
-    setInstalling(true)
-    void window.api.installUpdate()
-  }
-
+  const label = `Crow ${version} is ready to install`
   return (
-    <button
-      onClick={handleInstall}
-      disabled={installing}
-      title={`Update to v${version} is ready — click to install and restart`}
-      className="no-drag ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-full bg-blue-400 px-3 py-[5px] text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:pointer-events-none disabled:opacity-60"
+    <Button
+      variant="ghost"
+      size="icon"
+      title={label}
+      onClick={() => void window.api.showUpdate()}
+      className={cn('size-7 text-blue-500 hover:text-blue-600 dark:hover:text-blue-400', className)}
     >
-      {installing ? 'Installing…' : 'Update'}
-    </button>
+      <CircleArrowUp className="size-4" />
+      <span className="sr-only">{label}</span>
+    </Button>
   )
 }

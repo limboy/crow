@@ -11,7 +11,7 @@ import {
   pickAttachments,
   saveAttachmentAs
 } from './attachments'
-import { getReadyUpdateVersion, installReadyUpdate } from './updater'
+import { registerUpdaterIpc } from './updater'
 import { getDocumentProject, registerDocumentIpc } from './documents'
 import { registerWorkspaceIpc } from './workspace'
 import { countLegacyProjects, exportLegacyProjects } from './legacy'
@@ -19,6 +19,7 @@ import { countLegacyProjects, exportLegacyProjects } from './legacy'
 export function registerIpc(): void {
   registerDocumentIpc()
   registerWorkspaceIpc()
+  registerUpdaterIpc()
   ipcMain.handle('projects:get', (_e, id: string) => getDocumentProject(id))
   ipcMain.handle('projects:save', (_e, project: Project) => saveProject(project))
   ipcMain.handle('legacy:count', () => countLegacyProjects())
@@ -71,8 +72,6 @@ export function registerIpc(): void {
   ipcMain.handle('attachments:saveAs', (e, url: string, name: string) =>
     saveAttachmentAs(BrowserWindow.fromWebContents(e.sender), url, name)
   )
-  ipcMain.handle('updater:status', () => getReadyUpdateVersion())
-  ipcMain.handle('updater:install', () => installReadyUpdate())
 
   ipcMain.handle('menu:popup', (e, items: ContextMenuItem[]) => {
     const win = BrowserWindow.fromWebContents(e.sender) ?? undefined
