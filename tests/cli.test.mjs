@@ -142,11 +142,20 @@ test('the bundled copy works on its own', async () => {
   await build({ configFile: 'vite.cli.config.ts', logLevel: 'error', build: { outDir } })
   const script = join(outDir, 'crow.mjs')
   assert.deepEqual(await fs.readdir(outDir), ['crow.mjs'])
+  const { version } = JSON.parse(await fs.readFile('package.json', 'utf8'))
+  assert.deepEqual(await crowAt(script, 'version'), { version })
   const path = join(root, 'Bundled.crow')
   await crowAt(script, 'create-project', path)
   const { created } = await crowAt(script, 'add-record', path, { Name: 'x' })
   assert.deepEqual(created[0].values, { Name: 'x' })
   assert.equal(existsSync(join(path, 'data.json')), true)
+})
+
+test('version reports package.json version for version, --version and -v', async () => {
+  const { version } = JSON.parse(await fs.readFile('package.json', 'utf8'))
+  assert.deepEqual(await crow('version'), { version })
+  assert.deepEqual(await crow('--version'), { version })
+  assert.deepEqual(await crow('-v'), { version })
 })
 
 /** Four tasks spread around today, with hours and owners. */

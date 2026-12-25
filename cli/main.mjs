@@ -12,7 +12,7 @@
  * the copy that ships with the app is bundled into one file by
  * `npm run build:cli`.
  */
-import { promises as fs, existsSync } from 'fs'
+import { promises as fs, existsSync, readFileSync } from 'fs'
 import { join, extname, basename, dirname, resolve } from 'path'
 import { randomUUID } from 'crypto'
 import { DATA_FILE, dataVersion, replaceData } from '../src/main/dataFile.ts'
@@ -1368,6 +1368,11 @@ function parseJsonArg(raw, what) {
   }
 }
 
+const VERSION =
+  typeof __CROW_VERSION__ === 'string'
+    ? __CROW_VERSION__
+    : JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
+
 const HELP = `crow — CLI for the Crow desktop app, built for scripts and AI agents.
 
 Every command works on a .crow document, given by its path — the same
@@ -1382,6 +1387,7 @@ omitted when the document has only one table, and is required when it has severa
 
 COMMANDS
   help                                     Show this help
+  version                                  Show the CLI version (also --version, -v)
   create-project <file.crow> [--fields JSON] [--table NAME]
                                            Create a new document with one table (refuses to
                                            overwrite an existing one). --fields is a JSON
@@ -2057,6 +2063,10 @@ const commands = {
     output({ deleted })
   },
 
+  async version() {
+    output({ version: VERSION })
+  },
+
   async help() {
     process.stdout.write(HELP)
   }
@@ -2067,7 +2077,15 @@ const MAX_ATTEMPTS = 20
 async function main() {
   const { positional, flags } = parseArgs(process.argv.slice(2))
   const name = positional.shift()
-  if (!name || name === 'help' || flags.help === true) {
+  if (name === 'help' || flags.help === true) {
+    process.stdout.write(HELP)
+    return
+  }
+  if (name === 'version' || name === '-v' || flags.version === true) {
+    output({ version: VERSION })
+    return
+  }
+  if (!name) {
     process.stdout.write(HELP)
     return
   }

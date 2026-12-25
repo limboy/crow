@@ -40,6 +40,7 @@ custom tool/MCP wrapper or a `CLAUDE.md` / `AGENTS.md` snippet).
 
 | Command | Purpose |
 | --- | --- |
+| `version` | Show the CLI version (also `--version`, `-v`) |
 | `create-project <file.crow> [--fields JSON] [--table NAME]` | Create a new document with one table |
 | `schema <file.crow> [--table NAME]` | Fields, choices, views, record count |
 | `list-tables <file.crow>` | List the project's tables |
