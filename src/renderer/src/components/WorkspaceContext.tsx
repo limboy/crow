@@ -14,6 +14,7 @@ import type {
   SwitchDocumentResult,
   WorkspaceAddResult,
   WorkspaceNode,
+  WorkspaceRenameResult,
   WorkspaceState
 } from '@shared/types'
 import { clearHistory } from '@/lib/history'
@@ -59,6 +60,7 @@ export interface WorkspaceContextValue {
   pickFolder: () => Promise<WorkspaceAddResult>
   pickDocument: () => Promise<WorkspaceAddResult>
   removeItem: (path: string) => Promise<void>
+  renameItem: (path: string, newName: string) => Promise<WorkspaceRenameResult>
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null)
@@ -239,6 +241,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
     setWorkspace(state)
   }, [])
 
+  const renameItem = useCallback(
+    async (path: string, newName: string): Promise<WorkspaceRenameResult> => {
+      const result = await window.api.renameWorkspaceItem(path, newName)
+      if (result.ok) setWorkspace(result.state)
+      return result
+    },
+    []
+  )
+
   const isInWorkspace = useCallback(
     (path: string) => containsDocumentPath(workspace.items, path),
     [workspace.items]
@@ -259,7 +270,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
       addDroppedPaths,
       pickFolder,
       pickDocument,
-      removeItem
+      removeItem,
+      renameItem
     }),
     [
       standalone,
@@ -275,7 +287,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
       addDroppedPaths,
       pickFolder,
       pickDocument,
-      removeItem
+      removeItem,
+      renameItem
     ]
   )
 

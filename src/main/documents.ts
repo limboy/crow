@@ -258,6 +258,57 @@ function followRecent(from: string, to: string): void {
   recentChanged()
 }
 
+/** Keeps the recent list pointing at a document or folder renamed in-app. */
+function followRecentPrefix(from: string, to: string): void {
+  if (isInTrash(to)) return
+  const prefix = from.endsWith(sep) ? from : from + sep
+  const list = readRecent()
+  let changed = false
+  const next = list.map((path) => {
+    if (path === from) {
+      changed = true
+      return to
+    }
+    if (path.startsWith(prefix)) {
+      changed = true
+      return join(to, path.slice(prefix.length))
+    }
+    return path
+  })
+  if (!changed) return
+  writeRecent([...new Set(next)])
+  recentChanged()
+}
+
+/** Updates open documents and recent entries when a workspace item (or a folder
+ *  containing open documents) is renamed inside the app. */
+export function handlePathRenamed(oldPath: string, newPath: string): void {
+  const from = resolve(oldPath)
+  const to = resolve(newPath)
+  if (from === to) return
+  const prefix = from.endsWith(sep) ? from : from + sep
+
+  for (const doc of docs.values()) {
+    let nextPath: string | null = null
+    if (doc.path === from) nextPath = to
+    else if (doc.path.startsWith(prefix)) nextPath = join(to, doc.path.slice(prefix.length))
+    if (!nextPath) continue
+
+    const oldName = displayName(doc.path)
+    const newName = displayName(nextPath)
+    doc.path = nextPath
+    switchProjectDir(doc.id, nextPath)
+    applyIdentity(doc)
+    watchDocument(doc)
+    if (!doc.win.isDestroyed()) {
+      if (oldName !== newName) doc.win.webContents.send('document:renamed', newName)
+      doc.win.webContents.send('document:pathChanged', nextPath)
+    }
+  }
+
+  followRecentPrefix(from, to)
+}
+
 // ---------------------------------------------------------------------------
 // Flushing the renderer
 // ---------------------------------------------------------------------------

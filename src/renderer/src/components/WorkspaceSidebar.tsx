@@ -14,12 +14,20 @@ import type { ContextMenuItem, WorkspaceNode } from '@shared/types'
 import { UpdateButton } from '@/components/UpdateButton'
 import { Button } from '@/components/ui/button'
 import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@/components/ui/dialog'
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
+import { Input } from '@/components/ui/input'
 import { useWorkspace } from '@/components/WorkspaceContext'
 import { isMac } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -71,13 +79,22 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
     addDroppedPaths,
     pickFolder,
     pickDocument,
-    removeItem
+    removeItem,
+    renameItem
   } = useWorkspace()
 
   const [width, setWidth] = useState<number>(readWidth)
   const [resizing, setResizing] = useState(false)
   const [collapsed, setCollapsed] = useState<Set<string>>(readCollapsed)
   const [dropNotice, setDropNotice] = useState<string | null>(null)
+  const [renameTarget, setRenameTarget] = useState<{
+    path: string
+    name: string
+    kind: 'folder' | 'document'
+  } | null>(null)
+  const [renameValue, setRenameValue] = useState('')
+  const [renameError, setRenameError] = useState<string | null>(null)
+  const [renameSubmitting, setRenameSubmitting] = useState(false)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   useEffect(() => () => clearTimeout(noticeTimer.current), [])
@@ -108,6 +125,60 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
       if (changed) saveCollapsed(next)
       return changed ? next : prev
     })
+  }
+
+  const migrateCollapsedPath = (oldPath: string, newPath: string): void => {
+    setCollapsed((prev) => {
+      let changed = false
+      const next = new Set<string>()
+      for (const p of prev) {
+        if (p === oldPath) {
+          next.add(newPath)
+          changed = true
+        } else if (p.startsWith(oldPath + '/') || p.startsWith(oldPath + '\\')) {
+          next.add(newPath + p.slice(oldPath.length))
+          changed = true
+        } else {
+          next.add(p)
+        }
+      }
+      if (changed) saveCollapsed(next)
+      return changed ? next : prev
+    })
+  }
+
+  const startRename = (node: WorkspaceNode): void => {
+    setRenameTarget({ path: node.path, name: node.name, kind: node.kind })
+    setRenameValue(node.name)
+    setRenameError(null)
+    setRenameSubmitting(false)
+  }
+
+  const closeRename = (): void => {
+    setRenameTarget(null)
+    setRenameError(null)
+    setRenameSubmitting(false)
+  }
+
+  const commitRename = async (): Promise<void> => {
+    if (!renameTarget || renameSubmitting) return
+    const nextName = renameValue.trim()
+    if (!nextName) return
+    setRenameSubmitting(true)
+    setRenameError(null)
+    try {
+      const result = await renameItem(renameTarget.path, nextName)
+      if (!result.ok) {
+        setRenameError(result.error)
+        return
+      }
+      if (renameTarget.kind === 'folder' && result.path !== renameTarget.path) {
+        migrateCollapsedPath(renameTarget.path, result.path)
+      }
+      closeRename()
+    } finally {
+      setRenameSubmitting(false)
+    }
   }
 
   const onDragOver = (e: React.DragEvent): void => {
@@ -286,6 +357,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
                     expandPaths([folderPath])
                     void createDocumentInFolder(folderPath)
                   }}
+                  onRename={startRename}
                   onRemoveTopLevel={(path) => void removeItem(path)}
                 />
               ))}
@@ -313,6 +385,42 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
         )}
       />
       </aside>
+
+      <Dialog open={renameTarget !== null} onOpenChange={(open) => !open && closeRename()}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>
+              {renameTarget?.kind === 'folder' ? 'Rename folder' : 'Rename document'}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="flex flex-col gap-2">
+            <Input
+              autoFocus
+              value={renameValue}
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => {
+                setRenameValue(e.target.value)
+                if (renameError) setRenameError(null)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) void commitRename()
+              }}
+            />
+            {renameError && <p className="text-xs text-destructive">{renameError}</p>}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={closeRename} disabled={renameSubmitting}>
+              Cancel
+            </Button>
+            <Button
+              disabled={!renameValue.trim() || renameSubmitting}
+              onClick={() => void commitRename()}
+            >
+              Save
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
@@ -328,6 +436,7 @@ function WorkspaceTreeNode({
   onToggleFolder,
   onSelectDocument,
   onNewDocumentInFolder,
+  onRename,
   onRemoveTopLevel
 }: {
   node: WorkspaceNode
@@ -340,6 +449,7 @@ function WorkspaceTreeNode({
   onToggleFolder: (path: string) => void
   onSelectDocument: (path: string, newWindow: boolean) => void
   onNewDocumentInFolder: (folderPath: string) => void
+  onRename: (node: WorkspaceNode) => void
   onRemoveTopLevel: (path: string) => void
 }): React.JSX.Element {
   const indent = 6 + depth * 14
@@ -353,6 +463,7 @@ function WorkspaceTreeNode({
       const items: ContextMenuItem[] = []
       if (!node.missing) {
         items.push({ id: 'new', label: 'New Document…' })
+        items.push({ id: 'rename', label: 'Rename' })
         items.push({ id: 'reveal', label: revealLabel })
       }
       if (isTopLevel) {
@@ -362,6 +473,7 @@ function WorkspaceTreeNode({
       if (items.length === 0) return
       const action = await window.api.showContextMenu(items)
       if (action === 'new') onNewDocumentInFolder(node.path)
+      else if (action === 'rename') onRename(node)
       else if (action === 'reveal') void window.api.revealWorkspaceItem(node.path)
       else if (action === 'remove') onRemoveTopLevel(node.path)
     }
@@ -431,6 +543,7 @@ function WorkspaceTreeNode({
                   onToggleFolder={onToggleFolder}
                   onSelectDocument={onSelectDocument}
                   onNewDocumentInFolder={onNewDocumentInFolder}
+                  onRename={onRename}
                   onRemoveTopLevel={onRemoveTopLevel}
                 />
               ))
@@ -459,6 +572,7 @@ function WorkspaceTreeNode({
         items.push({ id: 'open', label: 'Open' })
         items.push({ id: 'openNewWindow', label: 'Open in New Window' })
       }
+      items.push({ id: 'rename', label: 'Rename' })
       items.push({ id: 'reveal', label: revealLabel })
     }
     if (isTopLevel) {
@@ -469,6 +583,7 @@ function WorkspaceTreeNode({
     const action = await window.api.showContextMenu(items)
     if (action === 'open') onSelectDocument(node.path, false)
     else if (action === 'openNewWindow') onSelectDocument(node.path, true)
+    else if (action === 'rename') onRename(node)
     else if (action === 'reveal') void window.api.revealWorkspaceItem(node.path)
     else if (action === 'remove') onRemoveTopLevel(node.path)
   }

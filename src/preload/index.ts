@@ -53,6 +53,8 @@ const api: Api = {
   pickWorkspaceFolder: () => ipcRenderer.invoke('workspace:pickFolder'),
   pickWorkspaceDocument: () => ipcRenderer.invoke('workspace:pickDocument'),
   removeWorkspaceItem: (path: string) => ipcRenderer.invoke('workspace:remove', path),
+  renameWorkspaceItem: (path: string, newName: string) =>
+    ipcRenderer.invoke('workspace:rename', path, newName),
   revealWorkspaceItem: (path: string) => ipcRenderer.invoke('workspace:reveal', path),
   newDocumentInFolder: (folderPath: string) =>
     ipcRenderer.invoke('workspace:newDocumentInFolder', folderPath),

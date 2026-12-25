@@ -16,6 +16,7 @@ import type {
   WorkspaceDocumentItem,
   WorkspaceFolderItem,
   WorkspaceNode,
+  WorkspaceRenameResult,
   WorkspaceState
 } from '@shared/types'
 import { BUNDLE_EXT } from './archive'
@@ -189,6 +190,8 @@ export interface WorkspaceStoreOptions {
   filePath: string
   /** Optional home directory used to shorten display paths with `~`. */
   homeDir?: string
+  /** Called immediately after an item is renamed on disk via `rename()`. */
+  onRenamed?: (oldPath: string, newPath: string) => void
   /** Called (debounced) when workspace entries or watched folders change. */
   onChange?: () => void
 }
@@ -201,6 +204,7 @@ export interface WorkspaceStoreOptions {
 export class WorkspaceStore {
   private readonly filePath: string
   private readonly homeDir?: string
+  private readonly onRenamed?: (oldPath: string, newPath: string) => void
   private readonly onChange?: () => void
   private readonly tildify: (p: string) => string
 
@@ -215,6 +219,7 @@ export class WorkspaceStore {
   constructor(options: WorkspaceStoreOptions) {
     this.filePath = options.filePath
     this.homeDir = options.homeDir
+    this.onRenamed = options.onRenamed
     this.onChange = options.onChange
     this.tildify = (p) => defaultTildify(p, this.homeDir)
   }
@@ -385,6 +390,95 @@ export class WorkspaceStore {
     const state = await this.getState()
     if (next.length !== entries.length) this.onChange?.()
     return state
+  }
+
+  async rename(path: string, newName: string): Promise<WorkspaceRenameResult> {
+    const oldPath = resolve(path)
+    if (!this.isPathInWorkspace(oldPath)) {
+      return { ok: false, error: 'This item is not in the workspace.' }
+    }
+    if (!existsSync(oldPath)) {
+      return { ok: false, error: 'This item no longer exists on disk.' }
+    }
+
+    const trimmed = newName.trim()
+    const isDoc = isCrowName(oldPath)
+    let base = trimmed
+    if (isDoc && isCrowName(base)) {
+      base = base.slice(0, -(BUNDLE_EXT.length + 1)).trim()
+    }
+    if (!base) {
+      return { ok: false, error: 'Name cannot be empty.' }
+    }
+    if (base.startsWith('.')) {
+      return { ok: false, error: 'Name cannot start with a dot.' }
+    }
+    if (/[/\\\0]/.test(base)) {
+      return { ok: false, error: 'Name cannot contain path separators.' }
+    }
+    if (process.platform === 'win32' && (/[<>:"|?*]/.test(base) || /[. ]$/.test(base))) {
+      return { ok: false, error: 'Name contains invalid characters.' }
+    }
+    if (!isDoc && isCrowName(base)) {
+      return { ok: false, error: `Folder names cannot end with .${BUNDLE_EXT}.` }
+    }
+
+    const currentName = basename(oldPath)
+    const targetName = isDoc ? `${base}${extname(oldPath) || `.${BUNDLE_EXT}`}` : base
+    const parent = dirname(oldPath)
+    const newPath = join(parent, targetName)
+
+    if (newPath === oldPath) {
+      return { ok: true, state: await this.getState(), path: oldPath }
+    }
+
+    const isSameInsensitive = currentName.toLowerCase() === targetName.toLowerCase()
+    try {
+      if (isSameInsensitive) {
+        const names = await fs.readdir(parent)
+        if (names.includes(targetName)) {
+          return { ok: false, error: `An item named “${targetName}” already exists.` }
+        }
+      } else if (existsSync(newPath)) {
+        return { ok: false, error: `An item named “${targetName}” already exists.` }
+      }
+      await fs.rename(oldPath, newPath)
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code
+      if (code === 'EEXIST' || code === 'ENOTEMPTY') {
+        return { ok: false, error: `An item named “${targetName}” already exists.` }
+      }
+      if (code === 'EACCES' || code === 'EPERM') {
+        return { ok: false, error: 'Permission denied.' }
+      }
+      if (code === 'ENOENT') {
+        return { ok: false, error: 'This item no longer exists on disk.' }
+      }
+      return { ok: false, error: err instanceof Error ? err.message : 'Failed to rename item.' }
+    }
+
+    const entries = this.readEntries()
+    const prefix = oldPath.endsWith(sep) ? oldPath : oldPath + sep
+    let updatedEntries = false
+    const nextEntries = entries.map((entry) => {
+      if (entry.path === oldPath) {
+        updatedEntries = true
+        return { ...entry, path: newPath }
+      }
+      if (!isDoc && entry.path.startsWith(prefix)) {
+        updatedEntries = true
+        return { ...entry, path: join(newPath, entry.path.slice(prefix.length)) }
+      }
+      return entry
+    })
+    if (updatedEntries) {
+      this.writeEntries(nextEntries)
+    }
+
+    this.onRenamed?.(oldPath, newPath)
+    const state = await this.getState()
+    this.onChange?.()
+    return { ok: true, state, path: newPath }
   }
 
   /** Reconciles top-level entries that were renamed inside the same parent folder. */

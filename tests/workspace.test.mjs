@@ -276,3 +276,106 @@ test('follows a top-level pinned .crow document renamed within its folder', asyn
   assert.equal(state.items[0].name, 'After')
   assert.equal(state.items[0].missing, undefined)
 })
+
+test('renames top-level and nested documents and folders, updates entries, and notifies listeners', async () => {
+  const dir = makeCaseDir()
+  const folder = join(dir, 'Notes')
+  const nestedFolder = join(folder, 'Sub')
+  const nestedDoc = await createCrowPackage(join(nestedFolder, 'Inner.crow'))
+  const topDoc = await createCrowPackage(join(dir, 'Top.crow'))
+  const renamedEvents = []
+  let changes = 0
+
+  const store = new workspaceStore.WorkspaceStore({
+    filePath: join(dir, 'workspace.json'),
+    onRenamed: (from, to) => renamedEvents.push([from, to]),
+    onChange: () => {
+      changes += 1
+    }
+  })
+  after(() => store.dispose())
+
+  await store.addPaths([folder, topDoc, nestedDoc])
+
+  // Rename top-level doc with explicit `.crow` suffix (should not double-append).
+  const docRes = await store.rename(topDoc, 'RenamedTop.crow')
+  assert.equal(docRes.ok, true)
+  const renamedTop = join(dir, 'RenamedTop.crow')
+  assert.equal(docRes.path, renamedTop)
+  assert.equal(existsSync(topDoc), false)
+  assert.equal(existsSync(renamedTop), true)
+  assert.deepEqual(
+    store.readEntries().map((e) => e.path),
+    [folder, renamedTop, nestedDoc]
+  )
+
+  // No-op rename succeeds without touching disk or emitting rename events.
+  const eventCountBeforeNoop = renamedEvents.length
+  const noopRes = await store.rename(renamedTop, 'RenamedTop')
+  assert.equal(noopRes.ok, true)
+  assert.equal(noopRes.path, renamedTop)
+  assert.equal(renamedEvents.length, eventCountBeforeNoop)
+
+  // Case-only rename works.
+  const caseRes = await store.rename(renamedTop, 'renamedtop')
+  assert.equal(caseRes.ok, true)
+  const lowerTop = join(dir, 'renamedtop.crow')
+  assert.equal(caseRes.path, lowerTop)
+  assert.equal((await fs.readdir(dir)).includes('renamedtop.crow'), true)
+
+  // Rename nested document inside pinned folder.
+  const nestedDocRes = await store.rename(nestedDoc, 'InnerRenamed')
+  assert.equal(nestedDocRes.ok, true)
+  const renamedInner = join(nestedFolder, 'InnerRenamed.crow')
+  assert.equal(nestedDocRes.path, renamedInner)
+  assert.equal(existsSync(renamedInner), true)
+
+  // Rename nested folder.
+  const nestedFolderRes = await store.rename(nestedFolder, 'SubRenamed')
+  assert.equal(nestedFolderRes.ok, true)
+  const renamedSub = join(folder, 'SubRenamed')
+  assert.equal(nestedFolderRes.path, renamedSub)
+  assert.equal(existsSync(join(renamedSub, 'InnerRenamed.crow')), true)
+  // Pinned descendant entry follows renamed ancestor folder.
+  assert.equal(store.readEntries()[2].path, join(renamedSub, 'InnerRenamed.crow'))
+
+  // Rename top-level pinned folder.
+  const folderRes = await store.rename(folder, 'NotesRenamed')
+  assert.equal(folderRes.ok, true)
+  const renamedFolder = join(dir, 'NotesRenamed')
+  assert.equal(folderRes.path, renamedFolder)
+  assert.deepEqual(
+    store.readEntries().map((e) => e.path),
+    [renamedFolder, lowerTop, join(renamedFolder, 'SubRenamed', 'InnerRenamed.crow')]
+  )
+  assert.ok(changes >= 5)
+  assert.deepEqual(renamedEvents, [
+    [topDoc, renamedTop],
+    [renamedTop, lowerTop],
+    [nestedDoc, renamedInner],
+    [nestedFolder, renamedSub],
+    [folder, renamedFolder]
+  ])
+})
+
+test('rejects invalid rename targets, collisions, and paths outside the workspace', async () => {
+  const dir = makeCaseDir()
+  const docA = await createCrowPackage(join(dir, 'Alpha.crow'))
+  const docB = await createCrowPackage(join(dir, 'Beta.crow'))
+  const folder = join(dir, 'Folder')
+  const outside = await createCrowPackage(join(dir, 'Outside.crow'))
+  await fs.mkdir(folder, { recursive: true })
+
+  const store = new workspaceStore.WorkspaceStore({ filePath: join(dir, 'workspace.json') })
+  after(() => store.dispose())
+  await store.addPaths([docA, docB, folder])
+
+  for (const bad of ['', '   ', '.crow', '.hidden', 'a/b', 'a\\b']) {
+    const res = await store.rename(docA, bad)
+    assert.equal(res.ok, false, `expected failure for name ${JSON.stringify(bad)}`)
+  }
+  assert.equal((await store.rename(folder, 'Bad.crow')).ok, false)
+  assert.equal((await store.rename(docA, 'Beta')).ok, false)
+  assert.equal((await store.rename(outside, 'Nope')).ok, false)
+  assert.equal((await store.rename(join(dir, 'Missing.crow'), 'Nope')).ok, false)
+})

@@ -639,7 +639,10 @@ function ViewTabs({
   }
 
   return (
-    <div className="flex h-10 shrink-0 items-center gap-0.5 border-b px-3">
+    <div
+      onContextMenu={(e) => e.preventDefault()}
+      className="flex h-10 shrink-0 items-center gap-0.5 border-b px-3 select-none"
+    >
       <div ref={stripRef} className="no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto">
         {table.views.map((view) => {
           const Icon = VIEW_ICONS[view.type]

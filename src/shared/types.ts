@@ -482,6 +482,10 @@ export interface WorkspaceAddResult {
   ignored: number
 }
 
+export type WorkspaceRenameResult =
+  | { ok: true; state: WorkspaceState; path: string }
+  | { ok: false; error: string }
+
 export type SwitchDocumentResult =
   | { status: 'switched'; id: string; path: string }
   | { status: 'already-open'; id: string; path: string }
@@ -547,6 +551,8 @@ export interface Api {
   pickWorkspaceDocument: () => Promise<WorkspaceAddResult>
   /** Removes a top-level pinned item from the workspace (never deletes files). */
   removeWorkspaceItem: (path: string) => Promise<WorkspaceState>
+  /** Renames a workspace folder or `.crow` document on disk. */
+  renameWorkspaceItem: (path: string, newName: string) => Promise<WorkspaceRenameResult>
   /** Shows a workspace item in Finder / Explorer. */
   revealWorkspaceItem: (path: string) => Promise<void>
   /** Creates a new `.crow` document inside a workspace folder and switches to it. */

@@ -1,8 +1,13 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { join } from 'path'
-import type { SwitchDocumentResult, WorkspaceAddResult, WorkspaceState } from '@shared/types'
+import type {
+  SwitchDocumentResult,
+  WorkspaceAddResult,
+  WorkspaceRenameResult,
+  WorkspaceState
+} from '@shared/types'
 import { BUNDLE_EXT } from './archive'
-import { newDocumentInFolder } from './documents'
+import { handlePathRenamed, newDocumentInFolder } from './documents'
 import { WorkspaceStore } from './workspaceStore'
 
 let store: WorkspaceStore | null = null
@@ -18,6 +23,7 @@ function getStore(): WorkspaceStore {
     store = new WorkspaceStore({
       filePath: join(app.getPath('userData'), 'workspace.json'),
       homeDir: app.getPath('home'),
+      onRenamed: handlePathRenamed,
       onChange: broadcastWorkspaceChanged
     })
   }
@@ -83,6 +89,13 @@ export async function removeWorkspaceItem(path: string): Promise<WorkspaceState>
   return getStore().remove(path)
 }
 
+export async function renameWorkspaceItem(
+  path: string,
+  newName: string
+): Promise<WorkspaceRenameResult> {
+  return getStore().rename(path, newName)
+}
+
 export function revealWorkspaceItem(path: string): void {
   if (getStore().isPathInWorkspace(path)) shell.showItemInFolder(path)
 }
@@ -107,6 +120,9 @@ export function registerWorkspaceIpc(): void {
     pickWorkspaceDocument(BrowserWindow.fromWebContents(e.sender))
   )
   ipcMain.handle('workspace:remove', (_e, path: string) => removeWorkspaceItem(path))
+  ipcMain.handle('workspace:rename', (_e, path: string, newName: string) =>
+    renameWorkspaceItem(path, newName)
+  )
   ipcMain.handle('workspace:reveal', (_e, path: string) => revealWorkspaceItem(path))
   ipcMain.handle('workspace:newDocumentInFolder', (e, folderPath: string) =>
     createDocumentInWorkspaceFolder(BrowserWindow.fromWebContents(e.sender), folderPath)
