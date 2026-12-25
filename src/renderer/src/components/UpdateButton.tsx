@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CircleArrowUp } from 'lucide-react'
+import { CircleArrowDown } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
@@ -41,7 +41,7 @@ export function UpdateButton({ className }: { className?: string }): React.JSX.E
       onClick={() => void window.api.showUpdate()}
       className={cn('size-7 text-blue-500 hover:text-blue-600 dark:hover:text-blue-400', className)}
     >
-      <CircleArrowUp className="size-4" />
+      <CircleArrowDown className="size-4" />
       <span className="sr-only">{label}</span>
     </Button>
   )
