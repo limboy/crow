@@ -54,6 +54,18 @@ import { TableCell, type CellMove } from './table/TableCell'
 type TableViewType = Extract<View, { type: 'table' }>
 type CellAddress = { recordId: string; fieldId: string }
 type EditingCell = CellAddress & { seed?: string }
+type ColumnDragState = {
+  fieldId: string
+  fromIndex: number
+  insertIndex: number | null
+  indicatorX: number | null
+  pointerX: number
+  ghostWidth: number
+  gridTop: number
+  gridBottom: number
+  gridLeft: number
+  gridRight: number
+}
 
 const DEFAULT_COLUMN_WIDTH = 176
 /** What a record goes by is usually the longest text in its row. */
@@ -161,12 +173,17 @@ export function TableView({
   const [editingCell, setEditingCell] = useState<EditingCell | null>(null)
   const [previewCell, setPreviewCell] = useState<CellAddress | null>(null)
   const [liveWidth, setLiveWidth] = useState<{ fieldId: string; width: number } | null>(null)
+  const [columnDrag, setColumnDrag] = useState<ColumnDragState | null>(null)
   const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(new Set())
   /** The last row toggled without Shift; range selection extends from here. */
   const rowSelectionAnchorRef = useRef<string | null>(null)
   const tableRef = useRef<HTMLTableElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
   const summaryBarRef = useRef<HTMLDivElement>(null)
+  const headerRefs = useRef<Map<string, HTMLTableCellElement>>(new Map())
+  const dragCleanupRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => () => dragCleanupRef.current?.(), [])
 
   // Drop selections for records that no longer exist (deleted elsewhere, e.g.
   // via the record detail sheet) so stale ids don't linger in the set.
@@ -714,6 +731,181 @@ export function TableView({
     }
   }
 
+  const startColumnDrag = (
+    field: Field,
+    fromIndex: number,
+    event: React.MouseEvent<HTMLButtonElement>,
+    onDragActivate: () => void,
+    onDragFinish: (didDrag: boolean) => void
+  ): void => {
+    dragCleanupRef.current?.()
+    const gridEl = gridRef.current
+    if (!gridEl) return
+
+    const startX = event.clientX
+    const startY = event.clientY
+    let lastClientX = startX
+    let active = false
+    let rafId: number | null = null
+    let prevCursor = ''
+    let prevUserSelect = ''
+    const ghostWidth = Math.min(columnWidth(field.id), 240)
+
+    const computeState = (clientX: number): ColumnDragState => {
+      const gridRect = gridEl.getBoundingClientRect()
+      const lastFrozenEl =
+        frozenCount > 0 ? headerRefs.current.get(visibleFields[frozenCount - 1].id) : undefined
+      const frozenRight = lastFrozenEl
+        ? lastFrozenEl.getBoundingClientRect().right
+        : gridRect.left + GUTTER_WIDTH
+
+      let insertIndex = visibleFields.length
+      for (let i = 0; i < visibleFields.length; i++) {
+        const el = headerRefs.current.get(visibleFields[i].id)
+        if (!el) continue
+        const rect = el.getBoundingClientRect()
+        const isFrozenCol = i < frozenCount
+        if (!isFrozenCol && rect.right <= frozenRight) continue
+        const visibleLeft = Math.max(rect.left, isFrozenCol ? gridRect.left : frozenRight)
+        const visibleRight = Math.min(rect.right, gridRect.right)
+        if (visibleRight <= visibleLeft) continue
+        const midpoint = (visibleLeft + visibleRight) / 2
+        if (clientX < midpoint) {
+          insertIndex = i
+          break
+        }
+      }
+
+      const isNoOp = insertIndex === fromIndex || insertIndex === fromIndex + 1
+      let indicatorX: number | null = null
+      if (!isNoOp) {
+        if (insertIndex < visibleFields.length) {
+          const targetRect = headerRefs.current
+            .get(visibleFields[insertIndex].id)
+            ?.getBoundingClientRect()
+          const rawX = targetRect?.left ?? gridRect.left
+          const minX = frozenCount > 0 && insertIndex >= frozenCount ? frozenRight : gridRect.left
+          indicatorX = Math.max(minX, Math.min(gridRect.right, rawX))
+        } else {
+          const lastRect = headerRefs.current
+            .get(visibleFields[visibleFields.length - 1].id)
+            ?.getBoundingClientRect()
+          const rawX = lastRect?.right ?? gridRect.right
+          indicatorX = Math.max(gridRect.left, Math.min(gridRect.right, rawX))
+        }
+      }
+
+      return {
+        fieldId: field.id,
+        fromIndex,
+        insertIndex: isNoOp ? null : insertIndex,
+        indicatorX,
+        pointerX: clientX,
+        ghostWidth,
+        gridTop: gridRect.top,
+        gridBottom: gridRect.top + gridEl.clientHeight,
+        gridLeft: gridRect.left,
+        gridRight: gridRect.right
+      }
+    }
+
+    const stopAutoScroll = (): void => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId)
+        rafId = null
+      }
+    }
+
+    const tickAutoScroll = (): void => {
+      if (!active) {
+        rafId = null
+        return
+      }
+      const gridRect = gridEl.getBoundingClientRect()
+      const lastFrozenEl =
+        frozenCount > 0 ? headerRefs.current.get(visibleFields[frozenCount - 1].id) : undefined
+      const frozenRight = lastFrozenEl
+        ? lastFrozenEl.getBoundingClientRect().right
+        : gridRect.left + GUTTER_WIDTH
+      const edge = 36
+      const maxScroll = Math.max(0, gridEl.scrollWidth - gridEl.clientWidth)
+      let delta = 0
+      if (lastClientX > frozenRight && lastClientX < frozenRight + edge && gridEl.scrollLeft > 0) {
+        delta = -Math.ceil(((frozenRight + edge - lastClientX) / edge) * 14)
+      } else if (lastClientX > gridRect.right - edge && gridEl.scrollLeft < maxScroll) {
+        delta = Math.ceil((Math.min(lastClientX - (gridRect.right - edge), edge) / edge) * 14)
+      }
+      if (delta !== 0) {
+        const nextScroll = Math.max(0, Math.min(maxScroll, gridEl.scrollLeft + delta))
+        if (nextScroll !== gridEl.scrollLeft) {
+          gridEl.scrollLeft = nextScroll
+          if (summaryBarRef.current) summaryBarRef.current.scrollLeft = nextScroll
+          setColumnDrag(computeState(lastClientX))
+        }
+      }
+      rafId = window.requestAnimationFrame(tickAutoScroll)
+    }
+
+    const cleanup = (): void => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+      window.removeEventListener('keydown', onKeyDown, true)
+      stopAutoScroll()
+      if (active) {
+        document.body.style.cursor = prevCursor
+        document.body.style.userSelect = prevUserSelect
+      }
+      dragCleanupRef.current = null
+    }
+
+    const onKeyDown = (ev: KeyboardEvent): void => {
+      if (ev.key !== 'Escape') return
+      if (active) {
+        ev.preventDefault()
+        ev.stopPropagation()
+      }
+      const didDrag = active
+      cleanup()
+      setColumnDrag(null)
+      onDragFinish(didDrag)
+    }
+
+    const onMove = (ev: MouseEvent): void => {
+      lastClientX = ev.clientX
+      if (!active) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return
+        active = true
+        prevCursor = document.body.style.cursor
+        prevUserSelect = document.body.style.userSelect
+        document.body.style.cursor = 'grabbing'
+        document.body.style.userSelect = 'none'
+        window.getSelection()?.removeAllRanges()
+        onDragActivate()
+        rafId = window.requestAnimationFrame(tickAutoScroll)
+      }
+      setColumnDrag(computeState(ev.clientX))
+    }
+
+    const onUp = (ev: MouseEvent): void => {
+      const didDrag = active
+      const finalState = didDrag ? computeState(ev.clientX) : null
+      cleanup()
+      setColumnDrag(null)
+      onDragFinish(didDrag)
+      if (!finalState || finalState.insertIndex === null) return
+      const targetIndex =
+        finalState.insertIndex > fromIndex ? finalState.insertIndex - 1 : finalState.insertIndex
+      const targetField = visibleFields[targetIndex]
+      if (!targetField || targetField.id === field.id) return
+      update((p) => ops.moveViewField(p, view.id, field.id, targetField.id))
+    }
+
+    dragCleanupRef.current = cleanup
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+    window.addEventListener('keydown', onKeyDown, true)
+  }
+
   const toggleGroupCollapsed = (groupKey: string): void => {
     const next = new Set(collapsedGroups)
     if (next.has(groupKey)) next.delete(groupKey)
@@ -1002,6 +1194,17 @@ export function TableView({
                   onUnfreeze={() => patchConfig({ frozenColumns: 0 })}
                   onDelete={table.fields.length > 1 ? () => setDeleteFieldTarget(field) : undefined}
                   onResizeStart={startResize(field.id)}
+                  headerRef={(el) => {
+                    if (el) headerRefs.current.set(field.id, el)
+                    else headerRefs.current.delete(field.id)
+                  }}
+                  isDragging={columnDrag?.fieldId === field.id}
+                  onStartDrag={
+                    visibleFields.length > 1
+                      ? (event, onDragActivate, onDragFinish) =>
+                          startColumnDrag(field, columnIndex, event, onDragActivate, onDragFinish)
+                      : undefined
+                  }
                 />
               ))}
               {/* Unconstrained trailing column: absorbs leftover width so the fixed
@@ -1093,6 +1296,43 @@ export function TableView({
         value={previewField && previewRecord ? cellValue(previewField, previewRecord) : undefined}
         onClose={() => setPreviewCell(null)}
       />
+
+      {columnDrag && (() => {
+        const draggedField = visibleFields.find((f) => f.id === columnDrag.fieldId)
+        if (!draggedField) return null
+        const draggedInfo = fieldTypeInfo(draggedField.type)
+        const ghostLeft = Math.max(
+          columnDrag.gridLeft,
+          Math.min(columnDrag.gridRight - columnDrag.ghostWidth, columnDrag.pointerX - columnDrag.ghostWidth / 2)
+        )
+        return (
+          <>
+            <div
+              aria-hidden
+              className="pointer-events-none fixed z-50 flex h-8 items-center gap-1.5 rounded-md border bg-popover px-2 text-[13px] font-medium text-foreground shadow-md opacity-95"
+              style={{
+                top: columnDrag.gridTop,
+                left: ghostLeft,
+                width: columnDrag.ghostWidth
+              }}
+            >
+              <draggedInfo.icon className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate">{draggedField.name}</span>
+            </div>
+            {columnDrag.indicatorX !== null && (
+              <div
+                aria-hidden
+                className="pointer-events-none fixed z-40 w-0.5 bg-ring"
+                style={{
+                  top: columnDrag.gridTop,
+                  left: columnDrag.indicatorX - 1,
+                  height: columnDrag.gridBottom - columnDrag.gridTop
+                }}
+              />
+            )}
+          </>
+        )
+      })()}
 
       <FieldDialog
         open={fieldDialog !== null}

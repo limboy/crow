@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Check, ChevronDown } from 'lucide-react'
 import type {
   AudioPlaybackConfig,
@@ -43,7 +44,10 @@ export function ColumnHeader({
   onFreezeToHere,
   onUnfreeze,
   onDelete,
-  onResizeStart
+  onResizeStart,
+  headerRef,
+  isDragging = false,
+  onStartDrag
 }: {
   field: Field
   width: number
@@ -75,12 +79,31 @@ export function ColumnHeader({
   /** Unset for a table's only field, which has to stay. */
   onDelete?: () => void
   onResizeStart: (event: React.MouseEvent) => void
+  /** Registers this `<th>` element for drag-to-reorder hit testing. */
+  headerRef?: (element: HTMLTableCellElement | null) => void
+  /** Dims the column header while it is being dragged. */
+  isDragging?: boolean
+  /** Starts tracking a pointer drag from the header button; click still opens the menu. */
+  onStartDrag?: (
+    event: React.MouseEvent<HTMLButtonElement>,
+    onDragActivate: () => void,
+    onDragFinish: (didDrag: boolean) => void
+  ) => void
 }): React.JSX.Element {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const didDragRef = useRef(false)
+  const resetTimerRef = useRef<number | null>(null)
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current)
+    }
+  }, [])
   const info = fieldTypeInfo(field.type)
   const labels = sortLabels(field)
   const SortIcon = sort === 'asc' ? ArrowUp : ArrowDown
   return (
     <th
+      ref={headerRef}
       aria-sort={sort && (sort === 'asc' ? 'ascending' : 'descending')}
       style={{
         width,
@@ -91,11 +114,56 @@ export function ColumnHeader({
       className={cn(
         'h-8 border-b border-r p-0 text-left font-normal',
         stickyLeft !== undefined ? 'sticky z-20 bg-background' : 'relative',
-        isLastFrozen && 'shadow-[2px_0_4px_-2px_rgba(0,0,0,0.14)] dark:shadow-[2px_0_4px_-2px_rgba(0,0,0,0.45)]'
+        isLastFrozen && 'shadow-[2px_0_4px_-2px_rgba(0,0,0,0.14)] dark:shadow-[2px_0_4px_-2px_rgba(0,0,0,0.45)]',
+        isDragging && 'opacity-45'
       )}
     >
-      <DropdownMenu>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger
+          onMouseDown={(event) => {
+            if (!onStartDrag || event.button !== 0) return
+            // Base UI opens DropdownMenu on mousedown by default; defer opening
+            // until click so dragging the header never pops the menu open.
+            event.preventBaseUIHandler?.()
+            if (resetTimerRef.current !== null) {
+              window.clearTimeout(resetTimerRef.current)
+              resetTimerRef.current = null
+            }
+            didDragRef.current = false
+            onStartDrag(
+              event,
+              () => {
+                didDragRef.current = true
+                setMenuOpen(false)
+              },
+              (didDrag) => {
+                if (!didDrag) return
+                // Clear on the next task in case mouseup occurred outside this button
+                // and no trailing click event fires to consume the flag.
+                resetTimerRef.current = window.setTimeout(() => {
+                  didDragRef.current = false
+                  resetTimerRef.current = null
+                }, 0)
+              }
+            )
+          }}
+          onClick={(event) => {
+            if (didDragRef.current) {
+              if (resetTimerRef.current !== null) {
+                window.clearTimeout(resetTimerRef.current)
+                resetTimerRef.current = null
+              }
+              didDragRef.current = false
+              event.preventDefault()
+              event.stopPropagation()
+              event.preventBaseUIHandler?.()
+              return
+            }
+            if (onStartDrag && event.detail > 0) {
+              event.preventBaseUIHandler?.()
+              setMenuOpen((prev) => !prev)
+            }
+          }}
           render={
             <button className="flex h-full w-full items-center gap-1.5 px-2 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
               <info.icon className="size-3.5 shrink-0" />
