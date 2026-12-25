@@ -49,7 +49,7 @@ const api: Api = {
   },
   revealDocument: (path: string) => ipcRenderer.invoke('documents:reveal', path),
   getWorkspace: () => ipcRenderer.invoke('workspace:get'),
-  addWorkspacePaths: (paths: string[]) => ipcRenderer.invoke('workspace:addPaths', paths),
+  dropWorkspacePaths: (paths: string[]) => ipcRenderer.invoke('workspace:dropPaths', paths),
   pickWorkspaceFolder: () => ipcRenderer.invoke('workspace:pickFolder'),
   pickWorkspaceDocument: () => ipcRenderer.invoke('workspace:pickDocument'),
   removeWorkspaceItem: (path: string) => ipcRenderer.invoke('workspace:remove', path),

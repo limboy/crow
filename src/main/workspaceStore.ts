@@ -98,6 +98,33 @@ export async function classifyWorkspacePath(input: string): Promise<WorkspaceSto
   return null
 }
 
+/** Splits dropped filesystem paths into workspace folders and `.crow` documents
+ *  (deduplicated), counting anything else as ignored. */
+export async function partitionDroppedPaths(paths: string[]): Promise<{
+  folders: string[]
+  documents: string[]
+  ignored: number
+}> {
+  const folders: string[] = []
+  const documents: string[] = []
+  const seenDocs = new Set<string>()
+  let ignored = 0
+
+  for (const input of paths) {
+    const classified = await classifyWorkspacePath(input)
+    if (!classified) {
+      ignored += 1
+    } else if (classified.kind === 'folder') {
+      folders.push(classified.path)
+    } else if (!seenDocs.has(classified.path)) {
+      seenDocs.add(classified.path)
+      documents.push(classified.path)
+    }
+  }
+
+  return { folders, documents, ignored }
+}
+
 function sortNodes(nodes: WorkspaceNode[]): WorkspaceNode[] {
   return nodes.sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1

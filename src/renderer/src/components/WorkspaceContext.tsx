@@ -13,6 +13,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import type {
   SwitchDocumentResult,
   WorkspaceAddResult,
+  WorkspaceDropResult,
   WorkspaceNode,
   WorkspaceRenameResult,
   WorkspaceState
@@ -53,10 +54,7 @@ export interface WorkspaceContextValue {
   switchingPath: string | null
   switchToDocument: (path: string) => Promise<SwitchDocumentResult>
   createDocumentInFolder: (folderPath: string) => Promise<SwitchDocumentResult>
-  addDroppedPaths: (
-    paths: string[],
-    options?: { openSingleDocument?: boolean }
-  ) => Promise<WorkspaceAddResult>
+  handleDroppedPaths: (paths: string[]) => Promise<WorkspaceDropResult>
   pickFolder: () => Promise<WorkspaceAddResult>
   pickDocument: () => Promise<WorkspaceAddResult>
   removeItem: (path: string) => Promise<void>
@@ -199,27 +197,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
     [completeSwitch]
   )
 
-  const addDroppedPaths = useCallback(
-    async (
-      paths: string[],
-      options?: { openSingleDocument?: boolean }
-    ): Promise<WorkspaceAddResult> => {
-      const result = await window.api.addWorkspacePaths(paths)
-      setWorkspace(result.state)
-      if (result.added.length > 0) {
-        setSidebarOpen(true)
-        if (
-          options?.openSingleDocument &&
-          !activeDocumentId &&
-          result.added.length === 1 &&
-          result.added[0].kind === 'document'
-        ) {
-          void switchToDocument(result.added[0].path)
-        }
-      }
+  const handleDroppedPaths = useCallback(
+    async (paths: string[]): Promise<WorkspaceDropResult> => {
+      const result = await window.api.dropWorkspacePaths(paths)
+      if (result.state) setWorkspace(result.state)
+      if (result.added.length > 0) setSidebarOpen(true)
       return result
     },
-    [activeDocumentId, setSidebarOpen, switchToDocument]
+    [setSidebarOpen]
   )
 
   const pickFolder = useCallback(async (): Promise<WorkspaceAddResult> => {
@@ -267,7 +252,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
       switchingPath,
       switchToDocument,
       createDocumentInFolder,
-      addDroppedPaths,
+      handleDroppedPaths,
       pickFolder,
       pickDocument,
       removeItem,
@@ -284,7 +269,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
       switchingPath,
       switchToDocument,
       createDocumentInFolder,
-      addDroppedPaths,
+      handleDroppedPaths,
       pickFolder,
       pickDocument,
       removeItem,

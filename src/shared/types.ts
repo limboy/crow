@@ -482,6 +482,17 @@ export interface WorkspaceAddResult {
   ignored: number
 }
 
+export interface WorkspaceDropResult {
+  /** Updated workspace state when at least one folder was processed. */
+  state?: WorkspaceState
+  /** Folder paths newly added (or already pinned) to the workspace. */
+  added: Array<{ path: string; kind: 'folder' | 'document' }>
+  /** `.crow` document paths opened in a new window. */
+  opened: string[]
+  /** Number of dropped paths that were neither a folder nor a `.crow` document. */
+  ignored: number
+}
+
 export type WorkspaceRenameResult =
   | { ok: true; state: WorkspaceState; path: string }
   | { ok: false; error: string }
@@ -543,8 +554,8 @@ export interface Api {
   revealDocument: (path: string) => Promise<void>
   /** Workspace: pinned folders and `.crow` documents, scanned recursively. */
   getWorkspace: () => Promise<WorkspaceState>
-  /** Adds dropped/chosen folder or `.crow` paths to the workspace. */
-  addWorkspacePaths: (paths: string[]) => Promise<WorkspaceAddResult>
+  /** Handles dropped paths: adds folders to the workspace and opens `.crow` documents in new windows. */
+  dropWorkspacePaths: (paths: string[]) => Promise<WorkspaceDropResult>
   /** Prompts to pick one or more folders and adds them to the workspace. */
   pickWorkspaceFolder: () => Promise<WorkspaceAddResult>
   /** Prompts to pick one or more `.crow` documents and adds them to the workspace. */

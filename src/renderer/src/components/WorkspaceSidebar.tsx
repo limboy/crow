@@ -76,7 +76,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
     switchingPath,
     switchToDocument,
     createDocumentInFolder,
-    addDroppedPaths,
+    handleDroppedPaths,
     pickFolder,
     pickDocument,
     removeItem,
@@ -198,11 +198,11 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
       showNotice('Could not read the dropped item path.')
       return
     }
-    void addDroppedPaths(paths).then((res) => {
+    void handleDroppedPaths(paths).then((res) => {
       const folderPaths = res.added.filter((a) => a.kind === 'folder').map((a) => a.path)
       if (folderPaths.length > 0) expandPaths(folderPaths)
-      if (res.added.length === 0 && res.ignored > 0) {
-        showNotice('Only folders and .crow files can be added.')
+      if (res.added.length === 0 && res.opened.length === 0 && res.ignored > 0) {
+        showNotice('Only folders can be added.')
       }
     })
   }

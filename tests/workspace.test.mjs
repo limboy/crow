@@ -65,6 +65,33 @@ test('classifies folders, .crow packages, legacy .crow files, and data.json; rej
   assert.equal(await workspaceStore.classifyWorkspacePath(join(dir, 'does-not-exist')), null)
 })
 
+test('partitions dropped paths into folders and deduplicated .crow documents', async () => {
+  const dir = makeCaseDir()
+  const folder = join(dir, 'notes')
+  const crowPkg = await createCrowPackage(join(dir, 'Tasks.crow'))
+  const legacyCrow = join(dir, 'Legacy.crow')
+  const plainFile = join(dir, 'readme.txt')
+  await fs.mkdir(folder, { recursive: true })
+  await fs.writeFile(legacyCrow, '{}')
+  await fs.writeFile(plainFile, 'hello')
+
+  const result = await workspaceStore.partitionDroppedPaths([
+    folder,
+    crowPkg,
+    join(crowPkg, 'data.json'),
+    legacyCrow,
+    legacyCrow,
+    plainFile,
+    join(dir, 'missing')
+  ])
+
+  assert.deepEqual(result, {
+    folders: [folder],
+    documents: [crowPkg, legacyCrow],
+    ignored: 2
+  })
+})
+
 test('scans folders recursively, prunes empty subfolders, skips hidden/node_modules, and stops at .crow packages', async () => {
   const dir = makeCaseDir()
   const workDir = join(dir, 'Work')

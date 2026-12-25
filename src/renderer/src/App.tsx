@@ -15,7 +15,8 @@ import ProjectPage from './pages/ProjectPage'
 const hasFiles = (e: React.DragEvent): boolean => Array.from(e.dataTransfer.types).includes('Files')
 
 function AppShell(): React.JSX.Element {
-  const { addDroppedPaths, standalone, sidebarOpen, switchingPath, toggleSidebar } = useWorkspace()
+  const { handleDroppedPaths, standalone, sidebarOpen, switchingPath, toggleSidebar } =
+    useWorkspace()
   const toggleShortcut = isMac ? '⌘\\' : 'Ctrl+\\'
 
   const onDragOver = (e: React.DragEvent): void => {
@@ -24,16 +25,17 @@ function AppShell(): React.JSX.Element {
     e.dataTransfer.dropEffect = 'copy'
   }
 
-  // Fallback drop handler so dropping a folder or `.crow` file anywhere on the
-  // window (even with the sidebar collapsed) adds it to the workspace. Media
-  // cells, the sidebar, and the welcome page stop propagation for their own
-  // drops; unrelated files (e.g. a missed image drop) are silently ignored.
+  // Fallback drop handler so dropping a folder anywhere on the window (even
+  // with the sidebar collapsed) adds it to the workspace, while dropping a
+  // `.crow` file opens it in a new window. Media cells, the sidebar, and the
+  // welcome page stop propagation for their own drops; unrelated files (e.g.
+  // a missed image drop) are silently ignored.
   const onDrop = (e: React.DragEvent): void => {
     if (standalone || !hasFiles(e)) return
     e.preventDefault()
     const paths = window.api.getDroppedFilePaths(Array.from(e.dataTransfer.files))
     if (paths.length === 0) return
-    void addDroppedPaths(paths)
+    void handleDroppedPaths(paths)
   }
 
   return (

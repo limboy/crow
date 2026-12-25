@@ -7,10 +7,10 @@ import { isMac } from '@/lib/format'
 
 const hasFiles = (e: React.DragEvent): boolean => Array.from(e.dataTransfer.types).includes('Files')
 
-/** Shown when no document is open: reopen a recent document, or drop a folder
- *  / `.crow` file to add it to the workspace. */
+/** Shown when no document is open: reopen a recent document, drop a folder to
+ *  add it to the workspace, or drop a `.crow` file to open it in a new window. */
 export default function WelcomePage(): React.JSX.Element {
-  const { addDroppedPaths, isInWorkspace, switchToDocument } = useWorkspace()
+  const { handleDroppedPaths, isInWorkspace, switchToDocument } = useWorkspace()
   const [recent, setRecent] = useState<RecentDocument[]>([])
   const [dropNotice, setDropNotice] = useState<string | null>(null)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -51,10 +51,10 @@ export default function WelcomePage(): React.JSX.Element {
 
     const paths = window.api.getDroppedFilePaths(Array.from(e.dataTransfer.files))
     if (paths.length === 0) return
-    void addDroppedPaths(paths, { openSingleDocument: true }).then((res) => {
-      if (res.added.length === 0 && res.ignored > 0) {
+    void handleDroppedPaths(paths).then((res) => {
+      if (res.added.length === 0 && res.opened.length === 0 && res.ignored > 0) {
         clearTimeout(noticeTimer.current)
-        setDropNotice('Only folders and .crow files can be added to the workspace.')
+        setDropNotice('Only folders can be added to the workspace.')
         noticeTimer.current = setTimeout(() => setDropNotice(null), 3200)
       }
     })

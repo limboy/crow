@@ -3,12 +3,13 @@ import { join } from 'path'
 import type {
   SwitchDocumentResult,
   WorkspaceAddResult,
+  WorkspaceDropResult,
   WorkspaceRenameResult,
   WorkspaceState
 } from '@shared/types'
 import { BUNDLE_EXT } from './archive'
-import { handlePathRenamed, newDocumentInFolder } from './documents'
-import { WorkspaceStore } from './workspaceStore'
+import { handlePathRenamed, newDocumentInFolder, openDocument } from './documents'
+import { partitionDroppedPaths, WorkspaceStore } from './workspaceStore'
 
 let store: WorkspaceStore | null = null
 
@@ -43,8 +44,20 @@ export async function getWorkspaceState(): Promise<WorkspaceState> {
   return getStore().getState()
 }
 
-export async function addWorkspacePaths(paths: string[]): Promise<WorkspaceAddResult> {
-  return getStore().addPaths(paths)
+export async function handleWorkspaceDrop(paths: string[]): Promise<WorkspaceDropResult> {
+  const { folders, documents, ignored: dropIgnored } = await partitionDroppedPaths(paths)
+  const addResult = folders.length > 0 ? await getStore().addPaths(folders) : null
+
+  for (const docPath of documents) {
+    await openDocument(docPath)
+  }
+
+  return {
+    state: addResult?.state,
+    added: addResult?.added ?? [],
+    opened: documents,
+    ignored: dropIgnored + (addResult?.ignored ?? 0)
+  }
 }
 
 export async function pickWorkspaceFolder(
@@ -112,7 +125,7 @@ export async function createDocumentInWorkspaceFolder(
 
 export function registerWorkspaceIpc(): void {
   ipcMain.handle('workspace:get', () => getWorkspaceState())
-  ipcMain.handle('workspace:addPaths', (_e, paths: string[]) => addWorkspacePaths(paths))
+  ipcMain.handle('workspace:dropPaths', (_e, paths: string[]) => handleWorkspaceDrop(paths))
   ipcMain.handle('workspace:pickFolder', (e) =>
     pickWorkspaceFolder(BrowserWindow.fromWebContents(e.sender))
   )
