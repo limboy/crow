@@ -6,6 +6,11 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 
 ## Unreleased
 
+- Drag column headers to reorder columns in a table.
+- Press Space on a selected table cell to preview its full contents in a dialog.
+- Rename folders and documents directly from the workspace sidebar.
+- Removed the legacy project export action from the welcome screen.
+
 ## 4.1.0 - 2026-12-25
 
 - Updates open in a window of their own, with what's new in each version, how far the download has got, and the choice to install, wait or skip the version.
