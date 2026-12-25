@@ -16,9 +16,9 @@ import { newProject } from '@shared/defaults'
 import type { Project, RecentDocument, SwitchDocumentResult } from '@shared/types'
 import { BUNDLE_EXT, extractArchive } from './archive'
 import { isInTrash } from './locate'
+import { DATA_FILE, dataVersion } from './dataFile'
 import {
   changedOutside,
-  DATA_FILE,
   getProject,
   isProjectOpen,
   lastSyncedProject,
@@ -507,15 +507,16 @@ async function prepareDocument(
   try {
     if (!isCrowPath(path)) throw new Error('Only .crow documents can be opened.')
     if ((await fs.stat(path)).isFile()) path = await convertOldFile(path, dialogParent)
+    let version = await dataVersion(join(path, DATA_FILE))
     let project = await readProjectAt(path)
     // Media urls carry the project id, so two open documents can't share one
     // — a copied document would otherwise be read from its original's folder.
     // The copy gets a fresh id, written back so its urls stay consistent.
     if (!SAFE_ID.test(project.id ?? '') || isProjectOpen(project.id)) {
       project = remapAssetUrls(project, project.id, randomUUID())
-      await writeProjectAt(path, project)
+      version = await writeProjectAt(path, project)
     }
-    registerProjectDir(project.id, path)
+    registerProjectDir(project.id, path, { project, version })
     return { path, project }
   } catch (err) {
     await showMessage(dialogParent, 'error', `Couldn't open “${basename(path)}”.`, err)

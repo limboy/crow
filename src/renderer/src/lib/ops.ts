@@ -34,21 +34,48 @@ export { deleteField, deleteTable, patchTable } from '@shared/tables'
  */
 export function touchModifiedRecords(before: Project, after: Project, at: string): Project {
   if (before === after) return after
-  const previous = new Map(before.tables.map((table) => [table.id, table]))
+  const previous = new Map<string, Table>()
+  for (let i = 0; i < before.tables.length; i++) previous.set(before.tables[i].id, before.tables[i])
   let changed = false
   const tables = after.tables.map((table) => {
     const old = previous.get(table.id)
     // A table the edit added arrives with its records already stamped as new.
     if (!old || old.records === table.records) return table
-    const known = new Map(old.records.map((record) => [record.id, record]))
+    const nextRecs = table.records
+    const oldRecs = old.records
+    const len = nextRecs.length
+    const sameLength = oldRecs.length === len
+    let known: Map<string, RecordRow> | null = null
     let touched = false
-    const records = table.records.map((record) => {
-      const previousRecord = known.get(record.id)
-      if (previousRecord === undefined || previousRecord === record) return record
+    let records: RecordRow[] | null = null
+
+    for (let i = 0; i < len; i++) {
+      const record = nextRecs[i]
+      let previousRecord: RecordRow | undefined
+      if (sameLength && oldRecs[i] === record) {
+        if (records) records[i] = record
+        continue
+      }
+      if (sameLength && oldRecs[i].id === record.id) {
+        previousRecord = oldRecs[i]
+      } else {
+        if (!known) {
+          known = new Map<string, RecordRow>()
+          for (let j = 0; j < oldRecs.length; j++) known.set(oldRecs[j].id, oldRecs[j])
+        }
+        previousRecord = known.get(record.id)
+      }
+      if (previousRecord === undefined || previousRecord === record) {
+        if (records) records[i] = record
+        continue
+      }
+      if (!records) {
+        records = nextRecs.slice()
+      }
       touched = true
-      return { ...record, updatedAt: at }
-    })
-    if (!touched) return table
+      records[i] = { ...record, updatedAt: at }
+    }
+    if (!touched || !records) return table
     changed = true
     return { ...table, records }
   })
@@ -247,11 +274,16 @@ export function setRecordsValue(
   value: unknown,
   mode: BulkMode = 'replace'
 ): Table {
-  const ids = new Set(recordIds)
+  if (recordIds.length === 0) return table
+  const singleId = recordIds.length === 1 ? recordIds[0] : null
+  const ids = singleId === null ? new Set(recordIds) : null
   const listed: unknown[] = Array.isArray(value) ? value : []
-  let changed = false
-  const records = table.records.map((record) => {
-    if (!ids.has(record.id)) return record
+  const src = table.records
+  let records: RecordRow[] | null = null
+
+  for (let i = 0; i < src.length; i++) {
+    const record = src[i]
+    if (singleId !== null ? record.id !== singleId : !ids!.has(record.id)) continue
     const old = record.values[fieldId]
     const held: unknown[] = Array.isArray(old) ? old : []
     const next =
@@ -260,11 +292,15 @@ export function setRecordsValue(
         : mode === 'remove'
           ? held.filter((item) => !listed.includes(item))
           : value
-    if (sameValue(mode === 'replace' ? old : held, next)) return record
-    changed = true
-    return { ...record, values: { ...record.values, [fieldId]: next } }
-  })
-  return changed ? { ...table, records } : table
+    if (sameValue(mode === 'replace' ? old : held, next)) {
+      if (singleId !== null) return table
+      continue
+    }
+    if (!records) records = src.slice()
+    records[i] = { ...record, values: { ...record.values, [fieldId]: next } }
+    if (singleId !== null) break
+  }
+  return records ? { ...table, records } : table
 }
 
 /** Adds a choice to a select field and picks it for the record, as one edit. */

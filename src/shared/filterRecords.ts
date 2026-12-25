@@ -8,6 +8,7 @@ import type {
   FilterRule,
   RecordRow,
   RollupAggregate,
+  SelectChoice,
   Table
 } from './types'
 
@@ -89,6 +90,19 @@ function rawCellValue(field: Field, record: RecordRow): unknown {
   return record.values[field.id]
 }
 
+const choiceIdSets = new WeakMap<SelectChoice[], Set<string>>()
+
+function choiceIdSet(field: Field): Set<string> | undefined {
+  const choices = field.options?.choices
+  if (!choices || choices.length === 0) return undefined
+  let set = choiceIdSets.get(choices)
+  if (!set || set.size !== choices.length) {
+    set = new Set(choices.map((c) => c.id))
+    choiceIdSets.set(choices, set)
+  }
+  return set
+}
+
 function isEmptyForFilter(field: Field, value: unknown): boolean {
   if (value === null || value === undefined) return true
   switch (field.type) {
@@ -98,8 +112,11 @@ function isEmptyForFilter(field: Field, value: unknown): boolean {
     case 'relation':
     case 'attachment':
       return !Array.isArray(value) || value.length === 0
-    case 'select':
-      return typeof value !== 'string' || !(field.options?.choices ?? []).some((c) => c.id === value)
+    case 'select': {
+      if (typeof value !== 'string') return true
+      const ids = choiceIdSet(field)
+      return !ids || !ids.has(value)
+    }
     case 'video':
       return typeof value !== 'object' || typeof (value as { url?: unknown }).url !== 'string'
     case 'number':
@@ -125,26 +142,114 @@ export function hasFilterValue(rule: FilterRule): boolean {
   return true
 }
 
-function matchDateValue(
-  field: Field,
-  value: unknown,
+export interface CompiledFilterRule {
+  rule: FilterRule
+  field: Field
+  operator: FilterOperator
+  hasValue: boolean
+  target: unknown
+  targetStr: string
+  lowerTarget: string
+  numTarget: number
+  numValid: boolean
+  wantedSet: Set<unknown> | null
+  rollupKind: RollupKind | null
+  resolvedRange: [string, string] | null
+  resolvedDay: string | null
+}
+
+/** Pre-parses a filter rule once so evaluating it across thousands of records
+ *  never repeats string lowercasing, number parsing, Set construction, or
+ *  relative-date resolution. */
+export function compileFilterRule(
   rule: FilterRule,
+  field: Field,
   today: string
-): boolean {
-  const parts = fieldDateParts(field, value)
+): CompiledFilterRule {
+  const operator = rule.operator
+  const hasValue = hasFilterValue(rule)
+  const target = rule.value
+  const targetStr = hasValue ? String(target) : ''
+  const lowerTarget = hasValue ? targetStr.toLowerCase() : ''
+  const numTarget = hasValue ? Number(target) : NaN
+  const numValid = hasValue && !Number.isNaN(numTarget)
+  const wantedSet =
+    hasValue && (operator === 'isAnyOf' || operator === 'isNoneOf')
+      ? new Set<unknown>(Array.isArray(target) ? target : [target])
+      : null
+  const rollupKind = field.type === 'rollup' ? rollupResultKind(field) : null
+  const isDateLike =
+    field.type === 'date' ||
+    field.type === 'createdTime' ||
+    field.type === 'lastModifiedTime' ||
+    field.type === 'formula' ||
+    rollupKind === 'date'
+  let resolvedRange: [string, string] | null = null
+  let resolvedDay: string | null = null
+  if (hasValue && isDateLike) {
+    if (operator === 'within') {
+      if (isRelativeRange(target)) resolvedRange = resolveRange(target, today)
+    } else {
+      resolvedDay = resolveDay(targetStr, today)
+    }
+  }
+  return {
+    rule,
+    field,
+    operator,
+    hasValue,
+    target,
+    targetStr,
+    lowerTarget,
+    numTarget,
+    numValid,
+    wantedSet,
+    rollupKind,
+    resolvedRange,
+    resolvedDay
+  }
+}
+
+export interface CompiledFilters {
+  rules: CompiledFilterRule[]
+  match: FilterMatch
+}
+
+export function compileFilters(
+  filters: FilterRule[],
+  fields: Field[],
+  match: FilterMatch = 'all',
+  today: string = localToday()
+): CompiledFilters {
+  if (filters.length === 0) return { rules: [], match }
+  const byId = new Map<string, Field>()
+  for (const f of fields) byId.set(f.id, f)
+  const rules: CompiledFilterRule[] = []
+  for (const rule of filters) {
+    const field = byId.get(rule.fieldId)
+    if (!field) continue
+    if (!filterOperatorsFor(field).includes(rule.operator)) continue
+    if (operatorNeedsValue(field, rule.operator) && !hasFilterValue(rule)) continue
+    rules.push(compileFilterRule(rule, field, today))
+  }
+  return { rules, match }
+}
+
+function matchDateCompiled(value: unknown, compiled: CompiledFilterRule): boolean {
+  const parts = fieldDateParts(compiled.field, value)
   if (!parts) return false
   const startDay = parts.date
   const endDay = parts.endDate ?? parts.date
-  if (rule.operator === 'within') {
-    if (!isRelativeRange(rule.value)) return true
-    const [first, last] = resolveRange(rule.value, today)
-    // A range overlaps [first, last] when it starts on/before last and ends on/after first.
+  if (compiled.operator === 'within') {
+    if (!compiled.resolvedRange) return true
+    const [first, last] = compiled.resolvedRange
     return startDay <= last && endDay >= first
   }
-  const day = resolveDay(String(rule.value), today)
-  const localStart = parts.time && day.length > 10 ? `${parts.date}T${parts.time}` : startDay
-  const localEnd = parts.endTime && day.length > 10 ? `${endDay}T${parts.endTime}` : endDay
-  switch (rule.operator) {
+  const day = compiled.resolvedDay ?? compiled.targetStr
+  const hasDayTime = day.length > 10
+  const localStart = parts.time && hasDayTime ? `${parts.date}T${parts.time}` : startDay
+  const localEnd = parts.endTime && hasDayTime ? `${endDay}T${parts.endTime}` : endDay
+  switch (compiled.operator) {
     case 'is':
       return day >= localStart && day <= localEnd
     case 'isNot':
@@ -162,11 +267,11 @@ function matchDateValue(
   }
 }
 
-function matchNumberValue(value: unknown, rule: FilterRule): boolean {
+function matchNumberCompiled(value: unknown, compiled: CompiledFilterRule): boolean {
   if (typeof value !== 'number' || !Number.isFinite(value)) return false
-  const num = Number(rule.value)
-  if (Number.isNaN(num)) return true
-  switch (rule.operator) {
+  if (!compiled.numValid) return true
+  const num = compiled.numTarget
+  switch (compiled.operator) {
     case 'is':
       return value === num
     case 'isNot':
@@ -184,10 +289,10 @@ function matchNumberValue(value: unknown, rule: FilterRule): boolean {
   }
 }
 
-function matchTextValue(text: string, rule: FilterRule): boolean {
+function matchTextCompiled(text: string, compiled: CompiledFilterRule): boolean {
   const lhs = text.toLowerCase()
-  const rhs = String(rule.value).toLowerCase()
-  switch (rule.operator) {
+  const rhs = compiled.lowerTarget
+  switch (compiled.operator) {
     case 'contains':
       return lhs.includes(rhs)
     case 'notContains':
@@ -201,6 +306,122 @@ function matchTextValue(text: string, rule: FilterRule): boolean {
   }
 }
 
+export function matchesCompiledRule(
+  record: RecordRow,
+  compiled: CompiledFilterRule,
+  tables: Table[] = [],
+  textOf?: CellTextResolver
+): boolean {
+  const { field, operator } = compiled
+  const value = rawCellValue(field, record)
+
+  if (operator === 'isEmpty') return isEmptyForFilter(field, value)
+  if (operator === 'isNotEmpty') return !isEmptyForFilter(field, value)
+
+  if (field.type === 'checkbox') {
+    return operator === 'is' ? value === true : value !== true
+  }
+
+  if (!compiled.hasValue) return true
+
+  if (compiled.wantedSet !== null) {
+    const wanted = compiled.wantedSet
+    let any = false
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i++) {
+        if (wanted.has(value[i])) {
+          any = true
+          break
+        }
+      }
+    } else {
+      any = wanted.has(value)
+    }
+    return any === (operator === 'isAnyOf')
+  }
+
+  switch (field.type) {
+    case 'select': {
+      const match = value === compiled.target
+      return operator === 'is' ? match : !match
+    }
+    case 'multiSelect': {
+      const has = Array.isArray(value) && value.includes(compiled.target)
+      return operator === 'contains' ? has : !has
+    }
+    case 'relation': {
+      const has = Array.isArray(value) && value.includes(compiled.targetStr)
+      return operator === 'contains' ? has : !has
+    }
+    case 'number':
+    case 'rating':
+      return matchNumberCompiled(value, compiled)
+    case 'rollup': {
+      if (compiled.rollupKind === 'number') return matchNumberCompiled(value, compiled)
+      if (compiled.rollupKind === 'date') return matchDateCompiled(value, compiled)
+      return matchTextCompiled(typeof value === 'string' ? value : '', compiled)
+    }
+    case 'formula': {
+      if (
+        operator === 'gt' ||
+        operator === 'lt' ||
+        operator === 'gte' ||
+        operator === 'lte'
+      ) {
+        if (typeof value === 'number') return matchNumberCompiled(value, compiled)
+        return matchDateCompiled(value, compiled)
+      }
+      if (operator === 'within') {
+        return matchDateCompiled(value, compiled)
+      }
+      if (typeof value === 'number' && compiled.numValid) {
+        if (operator === 'is' || operator === 'isNot') {
+          return matchNumberCompiled(value, compiled)
+        }
+      }
+      if (typeof value === 'boolean') {
+        return matchTextCompiled(value ? 'true' : 'false', compiled)
+      }
+      const text = textOf ? textOf(field, record, tables) : value == null ? '' : String(value)
+      return matchTextCompiled(text, compiled)
+    }
+    case 'date':
+    case 'createdTime':
+    case 'lastModifiedTime':
+      return matchDateCompiled(value, compiled)
+    default: {
+      const text =
+        textOf && !isTimestampField(field.type)
+          ? textOf(field, record, tables)
+          : value == null
+            ? ''
+            : String(value)
+      return matchTextCompiled(text, compiled)
+    }
+  }
+}
+
+export function matchesCompiledFilters(
+  record: RecordRow,
+  compiled: CompiledFilters,
+  tables: Table[] = [],
+  textOf?: CellTextResolver
+): boolean {
+  const { rules, match } = compiled
+  const len = rules.length
+  if (len === 0) return true
+  if (match === 'any') {
+    for (let i = 0; i < len; i++) {
+      if (matchesCompiledRule(record, rules[i], tables, textOf)) return true
+    }
+    return false
+  }
+  for (let i = 0; i < len; i++) {
+    if (!matchesCompiledRule(record, rules[i], tables, textOf)) return false
+  }
+  return true
+}
+
 export function matchesFilterRule(
   record: RecordRow,
   rule: FilterRule,
@@ -209,91 +430,7 @@ export function matchesFilterRule(
   tables: Table[] = [],
   textOf?: CellTextResolver
 ): boolean {
-  const value = rawCellValue(field, record)
-  const empty = isEmptyForFilter(field, value)
-
-  switch (rule.operator) {
-    case 'isEmpty':
-      return empty
-    case 'isNotEmpty':
-      return !empty
-  }
-
-  if (field.type === 'checkbox') {
-    return rule.operator === 'is' ? value === true : value !== true
-  }
-
-  const target = rule.value
-  if (!hasFilterValue(rule)) return true
-
-  if (rule.operator === 'isAnyOf' || rule.operator === 'isNoneOf') {
-    const wanted: unknown[] = Array.isArray(target) ? target : [target]
-    const held: unknown[] = Array.isArray(value) ? value : [value]
-    return held.some((id) => wanted.includes(id)) === (rule.operator === 'isAnyOf')
-  }
-
-  switch (field.type) {
-    case 'select': {
-      const match = value === target
-      return rule.operator === 'is' ? match : !match
-    }
-    case 'multiSelect': {
-      const has = Array.isArray(value) && value.includes(target)
-      return rule.operator === 'contains' ? has : !has
-    }
-    case 'relation': {
-      const ids = Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : []
-      const has = ids.includes(String(target))
-      return rule.operator === 'contains' ? has : !has
-    }
-    case 'number':
-    case 'rating':
-      return matchNumberValue(value, rule)
-    case 'rollup': {
-      const kind = rollupResultKind(field)
-      if (kind === 'number') return matchNumberValue(value, rule)
-      if (kind === 'date') return matchDateValue(field, value, rule, today)
-      return matchTextValue(typeof value === 'string' ? value : '', rule)
-    }
-    case 'formula': {
-      if (
-        rule.operator === 'gt' ||
-        rule.operator === 'lt' ||
-        rule.operator === 'gte' ||
-        rule.operator === 'lte'
-      ) {
-        if (typeof value === 'number') return matchNumberValue(value, rule)
-        return matchDateValue(field, value, rule, today)
-      }
-      if (rule.operator === 'within') {
-        return matchDateValue(field, value, rule, today)
-      }
-      if (typeof value === 'number' && !Number.isNaN(Number(target))) {
-        if (rule.operator === 'is' || rule.operator === 'isNot') {
-          return matchNumberValue(value, rule)
-        }
-      }
-      if (typeof value === 'boolean') {
-        const text = value ? 'true' : 'false'
-        return matchTextValue(text, rule)
-      }
-      const text = textOf ? textOf(field, record, tables) : value == null ? '' : String(value)
-      return matchTextValue(text, rule)
-    }
-    case 'date':
-    case 'createdTime':
-    case 'lastModifiedTime':
-      return matchDateValue(field, value, rule, today)
-    default: {
-      const text =
-        textOf && !isTimestampField(field.type)
-          ? textOf(field, record, tables)
-          : value == null
-            ? ''
-            : String(value)
-      return matchTextValue(text, rule)
-    }
-  }
+  return matchesCompiledRule(record, compileFilterRule(rule, field, today), tables, textOf)
 }
 
 /** Whether a record passes a set of rules. A rule that isn't finished — no
@@ -308,17 +445,5 @@ export function matchesFilters(
   textOf?: CellTextResolver
 ): boolean {
   if (filters.length === 0) return true
-  const byId = new Map(fields.map((f) => [f.id, f]))
-  const active = filters
-    .map((rule) => ({ rule, field: byId.get(rule.fieldId) }))
-    .filter(
-      (entry): entry is { rule: FilterRule; field: Field } =>
-        entry.field !== undefined &&
-        filterOperatorsFor(entry.field).includes(entry.rule.operator) &&
-        (!operatorNeedsValue(entry.field, entry.rule.operator) || hasFilterValue(entry.rule))
-    )
-  if (active.length === 0) return true
-  const test = ({ rule, field }: { rule: FilterRule; field: Field }): boolean =>
-    matchesFilterRule(record, rule, field, today, tables, textOf)
-  return match === 'any' ? active.some(test) : active.every(test)
+  return matchesCompiledFilters(record, compileFilters(filters, fields, match, today), tables, textOf)
 }

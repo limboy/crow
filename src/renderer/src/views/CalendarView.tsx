@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   addDays,
   addMonths,
@@ -124,29 +124,44 @@ export function CalendarView({
   const canAddOnDay = dateSource?.type === 'date'
   const mode = config.mode ?? 'month'
   const showHours = config.showHours ?? true
-  const imageFields = table.fields.filter(isCoverField)
+  const imageFields = useMemo(() => table.fields.filter(isCoverField), [table.fields])
   const imageField = imageFields.find((field) => field.id === config.imageFieldId)
-  const viewFields = orderedFields(table.fields, config.fieldOrder)
-  const cardFields = viewFields.filter(
-    (field) =>
-      !config.hiddenFieldIds.includes(field.id) &&
-      field.id !== dateSource?.id &&
-      field.id !== imageField?.id
+  const dateSourceId = dateSource?.id
+  const imageFieldId = imageField?.id
+  const viewFields = useMemo(
+    () => orderedFields(table.fields, config.fieldOrder),
+    [table.fields, config.fieldOrder]
+  )
+  const cardFields = useMemo(
+    () =>
+      viewFields.filter(
+        (field) =>
+          !config.hiddenFieldIds.includes(field.id) &&
+          field.id !== dateSourceId &&
+          field.id !== imageFieldId
+      ),
+    [viewFields, config.hiddenFieldIds, dateSourceId, imageFieldId]
   )
 
-  const derived = applySorts(
-    applyFilters(table.records, config.filters, table.fields, config.filterMatch, today, tables),
-    config.sorts,
-    table.fields,
-    tables
+  const derived = useMemo(
+    () =>
+      applySorts(
+        applyFilters(table.records, config.filters, table.fields, config.filterMatch, today, tables),
+        config.sorts,
+        table.fields,
+        tables
+      ),
+    [table.records, table.fields, config.filters, config.filterMatch, config.sorts, today, tables]
   )
-  const eventColors = new Map<string, ChoiceColor>()
-  if (config.colorRules?.length) {
+  const eventColors = useMemo(() => {
+    const map = new Map<string, ChoiceColor>()
+    if (!config.colorRules?.length) return map
     for (const r of derived) {
       const c = recordColors(r, config.colorRules, table.fields, today, tables).row
-      if (c) eventColors.set(r.id, c)
+      if (c) map.set(r.id, c)
     }
-  }
+    return map
+  }, [derived, config.colorRules, table.fields, today, tables])
 
   const patchConfig = (patch: Partial<CalendarViewType['config']>): void => {
     update((p) =>
@@ -391,55 +406,71 @@ function CalendarGrid({
   onOpenDay: (day: Date) => void
   onAddRecord?: (day: Date, timed?: boolean) => void
 }): React.JSX.Element {
-  const month = startOfMonth(anchorDate)
-  const range = (() => {
-    if (mode === 'month') {
-      return {
-        start: startOfWeek(month, WEEK_STARTS_ON),
-        end: endOfWeek(endOfMonth(month), WEEK_STARTS_ON)
-      }
-    }
-    if (mode === 'week') {
-      return {
-        start: startOfWeek(anchorDate, WEEK_STARTS_ON),
-        end: endOfWeek(anchorDate, WEEK_STARTS_ON)
-      }
-    }
-    return { start: anchorDate, end: anchorDate }
-  })()
-  const days = eachDayOfInterval(range)
-  const dayKeys = days.map((d) => format(d, 'yyyy-MM-dd'))
-  const recordsByDay = new Map<string, CalendarRecord[]>()
+  const month = useMemo(() => startOfMonth(anchorDate), [anchorDate])
+  const { days, dayKeys } = useMemo(() => {
+    const range =
+      mode === 'month'
+        ? {
+            start: startOfWeek(month, WEEK_STARTS_ON),
+            end: endOfWeek(endOfMonth(month), WEEK_STARTS_ON)
+          }
+        : mode === 'week'
+          ? {
+              start: startOfWeek(anchorDate, WEEK_STARTS_ON),
+              end: endOfWeek(anchorDate, WEEK_STARTS_ON)
+            }
+          : { start: anchorDate, end: anchorDate }
+    const list = eachDayOfInterval(range)
+    return { days: list, dayKeys: list.map((d) => format(d, 'yyyy-MM-dd')) }
+  }, [anchorDate, mode, month])
 
-  for (const record of allRecords) {
-    const parts = dateSource && fieldDateParts(dateSource, cellValue(dateSource, record))
-    if (!parts) continue
-    const accentColor = eventColors.get(record.id)
-    if (parts.endDate && parts.endDate > parts.date) {
-      // Multi-day range: place the event across every visible day it spans.
-      for (const dayKey of dayKeys) {
-        if (dayKey < parts.date || dayKey > parts.endDate) continue
-        const list = recordsByDay.get(dayKey) ?? []
-        const isFirst = dayKey === parts.date
-        list.push({
+  const recordsByDay = useMemo(() => {
+    const map = new Map<string, CalendarRecord[]>()
+    if (!dateSource) return map
+    const firstKey = dayKeys[0]
+    const lastKey = dayKeys[dayKeys.length - 1]
+    for (let i = 0; i < allRecords.length; i++) {
+      const record = allRecords[i]
+      const parts = fieldDateParts(dateSource, cellValue(dateSource, record))
+      if (!parts) continue
+      const endDate = parts.endDate && parts.endDate > parts.date ? parts.endDate : parts.date
+      // Skip records entirely outside the visible calendar range.
+      if (endDate < firstKey || parts.date > lastKey) continue
+      const accentColor = eventColors.get(record.id)
+      if (endDate > parts.date) {
+        // Multi-day range: place the event across every visible day it spans.
+        for (let k = 0; k < dayKeys.length; k++) {
+          const dayKey = dayKeys[k]
+          if (dayKey < parts.date || dayKey > endDate) continue
+          let list = map.get(dayKey)
+          if (!list) {
+            list = []
+            map.set(dayKey, list)
+          }
+          const isFirst = dayKey === parts.date
+          list.push({
+            record,
+            accentColor,
+            time: undefined,
+            timeLabel: isFirst ? eventTimeLabel(dateSource, parts.time) : undefined
+          })
+        }
+      } else {
+        let records = map.get(parts.date)
+        if (!records) {
+          records = []
+          map.set(parts.date, records)
+        }
+        records.push({
           record,
           accentColor,
-          time: undefined,
-          timeLabel: isFirst ? eventTimeLabel(dateSource, parts.time) : undefined
+          time: parts.time,
+          timeLabel: eventTimeLabel(dateSource, parts.time)
         })
-        recordsByDay.set(dayKey, list)
       }
-    } else {
-      const records = recordsByDay.get(parts.date) ?? []
-      records.push({
-        record,
-        accentColor,
-        time: parts.time,
-        timeLabel: eventTimeLabel(dateSource, parts.time)
-      })
-      recordsByDay.set(parts.date, records)
     }
-  }
+    return map
+  }, [allRecords, dateSource, dayKeys, eventColors])
 
   if (mode !== 'month' && showHours) {
     return (

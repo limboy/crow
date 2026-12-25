@@ -192,15 +192,23 @@ interface RawBucket {
   records: RecordRow[]
 }
 
+const weekStartCache = new Map<string, string>()
+
 function grainStart(grain: ChartDateGrain, date: string): string {
   switch (grain) {
     case 'day':
       return date
-    case 'week':
-      return formatDate(
+    case 'week': {
+      let hit = weekStartCache.get(date)
+      if (hit !== undefined) return hit
+      hit = formatDate(
         startOfWeek(new Date(`${date}T00:00:00`), { weekStartsOn: 1 }),
         'yyyy-MM-dd'
       )
+      if (weekStartCache.size > 4096) weekStartCache.clear()
+      weekStartCache.set(date, hit)
+      return hit
+    }
     case 'month':
       return date.slice(0, 7)
     case 'year':
@@ -423,21 +431,34 @@ function aggregateRecords(
   if (aggregate === 'count') return records.length
   if (!valueField) return undefined
   const numbers = numberValues(valueField, records)
-  if (numbers.length === 0) return aggregate === 'sum' ? 0 : undefined
+  const len = numbers.length
+  if (len === 0) return aggregate === 'sum' ? 0 : undefined
   switch (aggregate) {
-    case 'sum':
-      return numbers.reduce((a, b) => a + b, 0)
-    case 'average':
-      return numbers.reduce((a, b) => a + b, 0) / numbers.length
+    case 'sum': {
+      let sum = 0
+      for (let i = 0; i < len; i++) sum += numbers[i]
+      return sum
+    }
+    case 'average': {
+      let sum = 0
+      for (let i = 0; i < len; i++) sum += numbers[i]
+      return sum / len
+    }
     case 'median': {
       const sorted = [...numbers].sort((a, b) => a - b)
-      const mid = Math.floor(sorted.length / 2)
-      return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid]
+      const mid = Math.floor(len / 2)
+      return len % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid]
     }
-    case 'min':
-      return Math.min(...numbers)
-    case 'max':
-      return Math.max(...numbers)
+    case 'min': {
+      let min = numbers[0]
+      for (let i = 1; i < len; i++) if (numbers[i] < min) min = numbers[i]
+      return min
+    }
+    case 'max': {
+      let max = numbers[0]
+      for (let i = 1; i < len; i++) if (numbers[i] > max) max = numbers[i]
+      return max
+    }
   }
 }
 
@@ -628,10 +649,18 @@ export function chartNumberFormat(spec: ChartSpec, fields: Field[]): NumberForma
   return format?.style === 'progress' ? undefined : format
 }
 
+const chartDefaultFmt = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
+const chartSmallFmt = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
+const chartMediumFmt = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 })
+const chartCompactFmt = new Intl.NumberFormat(undefined, {
+  notation: 'compact',
+  maximumFractionDigits: 1
+})
+
 /** Full-precision value text, for tooltips, direct labels and the table twin. */
 export function formatChartValue(value: number | undefined, format?: NumberFormat): string {
   if (value === undefined || !Number.isFinite(value)) return NO_VALUE
-  if (!format) return value.toLocaleString(undefined, { maximumFractionDigits: 2 })
+  if (!format) return chartDefaultFmt.format(value)
   // A plain number format with no set precision prints whatever a cell holds,
   // which for an average is a run of digits nobody typed.
   const unrounded = format.style === 'decimal' && format.precision === undefined
@@ -652,9 +681,9 @@ export function formatCompactValue(value: number | undefined, format?: NumberFor
 function compactNumber(value: number): string {
   const magnitude = Math.abs(value)
   if (magnitude < 10_000) {
-    return value.toLocaleString(undefined, { maximumFractionDigits: magnitude < 100 ? 2 : 0 })
+    return magnitude < 100 ? chartSmallFmt.format(value) : chartMediumFmt.format(value)
   }
-  return value.toLocaleString(undefined, { notation: 'compact', maximumFractionDigits: 1 })
+  return chartCompactFmt.format(value)
 }
 
 /** A number tile's figure: as its field writes it while that's short enough to

@@ -71,25 +71,32 @@ export function summaryOption(field: Field, key: SummaryKey | undefined): Summar
   return summaryOptions(field).find((o) => o.key === key)
 }
 
+const defaultNumberFmt = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
+const percentNumberFmt = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
+const integerFmt = new Intl.NumberFormat(undefined)
+
 function formatNumber(value: number, field?: Field): string {
   if (!Number.isFinite(value)) return '—'
   if (field?.numberFormat && field.numberFormat.style !== 'progress') {
     return formatNumberValue(value, field.numberFormat)
   }
-  return value.toLocaleString(undefined, { maximumFractionDigits: 2 })
+  return defaultNumberFmt.format(value)
 }
 
 function formatPercent(part: number, total: number): string {
   if (total === 0) return '—'
-  return `${((part / total) * 100).toLocaleString(undefined, { maximumFractionDigits: 1 })}%`
+  return `${percentNumberFmt.format((part / total) * 100)}%`
 }
 
 /** Every usable number in a column — the basis of both the footer's
  *  arithmetic summaries and a dashboard chart's aggregates. */
 export function numberValues(field: Field, records: RecordRow[]): number[] {
-  return records
-    .map((r) => cellValue(field, r))
-    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+  const out: number[] = []
+  for (let i = 0; i < records.length; i++) {
+    const v = cellValue(field, records[i])
+    if (typeof v === 'number' && Number.isFinite(v)) out.push(v)
+  }
+  return out
 }
 
 /** Extracts sorted start/end boundary day strings across date cells, including
@@ -116,8 +123,14 @@ function dateBounds(field: Field, records: RecordRow[]): { earliest: string; lat
 
 /** Whole days apart between two local `YYYY-MM-DD...` strings. */
 function daysBetween(from: string, to: string): number | undefined {
-  const start = new Date(`${from.slice(0, 10)}T00:00:00`).getTime()
-  const end = new Date(`${to.slice(0, 10)}T00:00:00`).getTime()
+  const y1 = Number(from.slice(0, 4))
+  const m1 = Number(from.slice(5, 7))
+  const d1 = Number(from.slice(8, 10))
+  const y2 = Number(to.slice(0, 4))
+  const m2 = Number(to.slice(5, 7))
+  const d2 = Number(to.slice(8, 10))
+  const start = Date.UTC(y1, m1 - 1, d1)
+  const end = Date.UTC(y2, m2 - 1, d2)
   if (Number.isNaN(start) || Number.isNaN(end)) return undefined
   return Math.round((end - start) / 86_400_000)
 }
@@ -168,26 +181,47 @@ export function summaryValue(
     case 'max':
     case 'range': {
       const numbers = numberValues(field, records)
-      if (numbers.length === 0) return '—'
+      const count = numbers.length
+      if (count === 0) return '—'
       switch (key) {
-        case 'sum':
-          return formatNumber(numbers.reduce((a, b) => a + b, 0), field)
-        case 'average':
-          return formatNumber(numbers.reduce((a, b) => a + b, 0) / numbers.length, field)
+        case 'sum': {
+          let sum = 0
+          for (let i = 0; i < count; i++) sum += numbers[i]
+          return formatNumber(sum, field)
+        }
+        case 'average': {
+          let sum = 0
+          for (let i = 0; i < count; i++) sum += numbers[i]
+          return formatNumber(sum / count, field)
+        }
         case 'median': {
           const sorted = [...numbers].sort((a, b) => a - b)
-          const mid = Math.floor(sorted.length / 2)
+          const mid = Math.floor(count / 2)
           return formatNumber(
-            sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid],
+            count % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid],
             field
           )
         }
-        case 'min':
-          return formatNumber(Math.min(...numbers), field)
-        case 'max':
-          return formatNumber(Math.max(...numbers), field)
-        default:
-          return formatNumber(Math.max(...numbers) - Math.min(...numbers), field)
+        case 'min': {
+          let min = numbers[0]
+          for (let i = 1; i < count; i++) if (numbers[i] < min) min = numbers[i]
+          return formatNumber(min, field)
+        }
+        case 'max': {
+          let max = numbers[0]
+          for (let i = 1; i < count; i++) if (numbers[i] > max) max = numbers[i]
+          return formatNumber(max, field)
+        }
+        default: {
+          let min = numbers[0]
+          let max = numbers[0]
+          for (let i = 1; i < count; i++) {
+            const v = numbers[i]
+            if (v < min) min = v
+            if (v > max) max = v
+          }
+          return formatNumber(max - min, field)
+        }
       }
     }
     case 'earliest':
@@ -205,7 +239,7 @@ export function summaryValue(
       }
       const days = daysBetween(bounds.earliest, bounds.latest)
       if (days === undefined) return '—'
-      return `${days.toLocaleString()} ${days === 1 ? 'day' : 'days'}`
+      return `${integerFmt.format(days)} ${days === 1 ? 'day' : 'days'}`
     }
     default:
       return ''

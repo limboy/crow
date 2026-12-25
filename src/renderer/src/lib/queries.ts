@@ -17,6 +17,9 @@ export function useProject(id: string) {
     queryKey: ['project', id],
     queryFn: () => loadProject(queryClient, id),
     staleTime: Infinity,
+    // Disk updates arrive via `projects:changed` IPC, not window focus/network.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     // A missing project fails deterministically — there's nothing a retry
     // would find that the first read didn't.
     retry: false

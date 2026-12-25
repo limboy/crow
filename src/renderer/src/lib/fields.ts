@@ -1,4 +1,3 @@
-import { format as formatDate } from 'date-fns'
 import {
   AlignLeft,
   AudioLines,
@@ -140,15 +139,14 @@ export function orderedFields(fields: Field[], fieldOrder?: string[]): Field[] {
   return result
 }
 
+const shownTextOf = (field: Field, record: RecordRow, all: Table[]): string =>
+  displayValue(field, cellValue(field, record), all)
+
 /** The project's tables as views show them, with what lookup, rollup and
  *  formula fields work out to in place. Only for reading: edits go to the
  *  project itself. */
 export function shownTables(tables: Table[], today?: string): Table[] {
-  return withLinkedValues(
-    tables,
-    (field, record, all) => displayValue(field, cellValue(field, record), all),
-    today
-  )
+  return withLinkedValues(tables, shownTextOf, today)
 }
 
 /** The value a field reads for a record. Every type but the computed ones
@@ -301,22 +299,69 @@ export function nextChoiceColor(existing: SelectChoice[]): ChoiceColor {
   return CHOICE_COLOR_ORDER[existing.length % CHOICE_COLOR_ORDER.length]
 }
 
+const choiceMaps = new WeakMap<SelectChoice[], Map<string, SelectChoice>>()
+
+function choiceMapOf(field: Field): Map<string, SelectChoice> | undefined {
+  const choices = field.options?.choices
+  if (!choices || choices.length === 0) return undefined
+  let map = choiceMaps.get(choices)
+  if (!map || map.size !== choices.length) {
+    map = new Map<string, SelectChoice>()
+    for (let i = 0; i < choices.length; i++) map.set(choices[i].id, choices[i])
+    choiceMaps.set(choices, map)
+  }
+  return map
+}
+
 export function choiceById(field: Field, id: unknown): SelectChoice | undefined {
   if (typeof id !== 'string') return undefined
-  return field.options?.choices.find((c) => c.id === id)
+  return choiceMapOf(field)?.get(id)
 }
 
 export function choicesByIds(field: Field, ids: unknown): SelectChoice[] {
-  if (!Array.isArray(ids)) return []
-  return ids
-    .map((id) => choiceById(field, id))
-    .filter((c): c is SelectChoice => c !== undefined)
+  if (!Array.isArray(ids) || ids.length === 0) return []
+  const map = choiceMapOf(field)
+  if (!map) return []
+  const out: SelectChoice[] = []
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i]
+    if (typeof id === 'string') {
+      const choice = map.get(id)
+      if (choice !== undefined) out.push(choice)
+    }
+  }
+  return out
+}
+
+const tableByIdMaps = new WeakMap<Table[], Map<string, Table>>()
+
+function tableByIdMap(tables: Table[]): Map<string, Table> {
+  let map = tableByIdMaps.get(tables)
+  if (!map || map.size !== tables.length) {
+    map = new Map<string, Table>()
+    for (let i = 0; i < tables.length; i++) map.set(tables[i].id, tables[i])
+    tableByIdMaps.set(tables, map)
+  }
+  return map
+}
+
+const recordByIdMaps = new WeakMap<RecordRow[], Map<string, RecordRow>>()
+
+/** O(1) record lookup index, cached weakly per records array reference. */
+export function recordIndexOf(records: RecordRow[]): Map<string, RecordRow> {
+  let map = recordByIdMaps.get(records)
+  if (!map || map.size !== records.length) {
+    map = new Map<string, RecordRow>()
+    for (let i = 0; i < records.length; i++) map.set(records[i].id, records[i])
+    recordByIdMaps.set(records, map)
+  }
+  return map
 }
 
 /** The table a relation field links into, if it's still around. */
 export function relationTable(field: Field, tables: Table[]): Table | undefined {
-  if (field.type !== 'relation' || !field.relation) return undefined
-  return tables.find((t) => t.id === field.relation!.tableId)
+  if (field.type !== 'relation' || !field.relation || tables.length === 0) return undefined
+  return tableByIdMap(tables).get(field.relation.tableId)
 }
 
 /** A relation cell always stores an array of record ids — one entry at most
@@ -330,11 +375,19 @@ export function linkedRecordIds(value: unknown): string[] {
 /** Linked records in link order. Ids whose record is gone (deleted in the
  *  other table) simply drop out, the way an unknown choice id does. */
 export function linkedRecords(field: Field, value: unknown, tables: Table[]): RecordRow[] {
+  if (!Array.isArray(value) || value.length === 0) return []
   const target = relationTable(field, tables)
   if (!target) return []
-  return linkedRecordIds(value)
-    .map((id) => target.records.find((r) => r.id === id))
-    .filter((r): r is RecordRow => r !== undefined)
+  const index = recordIndexOf(target.records)
+  const out: RecordRow[] = []
+  for (let i = 0; i < value.length; i++) {
+    const id = value[i]
+    if (typeof id === 'string') {
+      const rec = index.get(id)
+      if (rec !== undefined) out.push(rec)
+    }
+  }
+  return out
 }
 
 /** Whether a field's text can stand for the whole record. Image/audio fields
@@ -447,6 +500,26 @@ export function progressRatio(value: number, format?: NumberFormat): number {
   return Math.max(0, Math.min(1, value / max))
 }
 
+const numberFormatCache = new Map<string, Intl.NumberFormat>()
+
+function cachedNumberFormat(
+  useGrouping: boolean,
+  minimumFractionDigits: number,
+  maximumFractionDigits: number
+): Intl.NumberFormat {
+  const key = `${useGrouping ? 1 : 0}:${minimumFractionDigits}:${maximumFractionDigits}`
+  let fmt = numberFormatCache.get(key)
+  if (!fmt) {
+    fmt = new Intl.NumberFormat(undefined, {
+      useGrouping,
+      minimumFractionDigits,
+      maximumFractionDigits
+    })
+    numberFormatCache.set(key, fmt)
+  }
+  return fmt
+}
+
 /** Formats a finite number according to a field's `numberFormat`. */
 export function formatNumberValue(value: number, format?: NumberFormat): string {
   if (!Number.isFinite(value)) return ''
@@ -459,38 +532,23 @@ export function formatNumberValue(value: number, format?: NumberFormat): string 
     case 'currency': {
       const symbol = format.currency ?? '$'
       const digits = precision ?? 2
-      const absText = Math.abs(value).toLocaleString(undefined, {
-        useGrouping,
-        minimumFractionDigits: digits,
-        maximumFractionDigits: digits
-      })
+      const absText = cachedNumberFormat(useGrouping, digits, digits).format(Math.abs(value))
       return value < 0 ? `-${symbol}${absText}` : `${symbol}${absText}`
     }
     case 'percent': {
       const pct = value * 100
-      const text = pct.toLocaleString(undefined, {
-        useGrouping,
-        minimumFractionDigits: precision ?? 0,
-        maximumFractionDigits: precision ?? 2
-      })
+      const text = cachedNumberFormat(useGrouping, precision ?? 0, precision ?? 2).format(pct)
       return `${text}%`
     }
     case 'progress': {
       const pct = progressRatio(value, format) * 100
-      const text = pct.toLocaleString(undefined, {
-        useGrouping: false,
-        minimumFractionDigits: precision ?? 0,
-        maximumFractionDigits: precision ?? 0
-      })
+      const digits = precision ?? 0
+      const text = cachedNumberFormat(false, digits, digits).format(pct)
       return `${text}%`
     }
     case 'decimal':
     default:
-      return value.toLocaleString(undefined, {
-        useGrouping,
-        minimumFractionDigits: precision ?? 0,
-        maximumFractionDigits: precision ?? 6
-      })
+      return cachedNumberFormat(useGrouping, precision ?? 0, precision ?? 6).format(value)
   }
 }
 
@@ -531,6 +589,25 @@ function gmtOffset(date: Date): string {
   return `GMT${minutes < 0 ? '-' : '+'}${hours}${rest === 0 ? '' : `:${String(rest).padStart(2, '0')}`}`
 }
 
+const pad2 = (n: number): string => (n < 10 ? `0${n}` : `${n}`)
+const pad4 = (n: number): string =>
+  n >= 1000 ? `${n}` : n >= 100 ? `0${n}` : n >= 10 ? `00${n}` : `000${n}`
+
+const localDateFormat = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric'
+})
+const localDateTimeFormat = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit'
+})
+
+const formattedDayCache = new Map<string, string>()
+
 /** Renders a full ISO instant — a record's created/modified stamp — in local
  *  time. Unlike a `date` cell these are absolute moments, so they move with
  *  the computer's time zone rather than staying put. */
@@ -538,7 +615,9 @@ export function formatTimestamp(value: unknown, format?: DateFormat): string {
   const date = typeof value === 'string' || typeof value === 'number' ? new Date(value) : new Date(NaN)
   if (Number.isNaN(date.getTime())) return ''
   const info = dateFormatInfo(format)
-  const text = formatDate(date, info.pattern)
+  const sep = info.value.startsWith('dash') ? '-' : '/'
+  const base = `${pad4(date.getFullYear())}${sep}${pad2(date.getMonth() + 1)}${sep}${pad2(date.getDate())}`
+  const text = info.hasTime ? `${base} ${pad2(date.getHours())}:${pad2(date.getMinutes())}` : base
   return info.zoned ? `${text} (${gmtOffset(date)})` : text
 }
 
@@ -549,23 +628,30 @@ export function formatLocalDate(
   time?: string,
   dateFormat?: DateFormat
 ): string {
-  const date = new Date(`${day}T${time ?? '00:00'}:00`)
-  if (Number.isNaN(date.getTime())) return time ? `${day} ${time}` : day
   if (dateFormat) {
     const info = dateFormatInfo(dateFormat)
-    const basePattern = info.pattern.slice(0, 10)
-    const text = formatDate(date, time ? `${basePattern} HH:mm` : basePattern)
-    return info.zoned && time ? `${text} (${gmtOffset(date)})` : text
+    const sep = info.value.startsWith('dash') ? '-' : '/'
+    const base = sep === '-' ? day : `${day.slice(0, 4)}/${day.slice(5, 7)}/${day.slice(8, 10)}`
+    if (!time) return base
+    const text = `${base} ${time}`
+    if (!info.zoned) return text
+    const date = new Date(`${day}T${time}:00`)
+    if (Number.isNaN(date.getTime())) return `${day} ${time}`
+    return `${text} (${gmtOffset(date)})`
   }
-  return time
-    ? date.toLocaleString(undefined, {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit'
-      })
-    : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+  if (!time) {
+    const cached = formattedDayCache.get(day)
+    if (cached !== undefined) return cached
+    const date = new Date(`${day}T00:00:00`)
+    if (Number.isNaN(date.getTime())) return day
+    const formatted = localDateFormat.format(date)
+    if (formattedDayCache.size > 4096) formattedDayCache.clear()
+    formattedDayCache.set(day, formatted)
+    return formatted
+  }
+  const date = new Date(`${day}T${time}:00`)
+  if (Number.isNaN(date.getTime())) return `${day} ${time}`
+  return localDateTimeFormat.format(date)
 }
 
 /** Plain-text rendering of a value, used for search, sorting and fallbacks.

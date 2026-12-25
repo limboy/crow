@@ -66,7 +66,7 @@ export async function replaceData(
   const target = join(dir, DATA_FILE)
   const tmp = `${target}.${randomUUID()}.tmp`
   try {
-    await fs.writeFile(tmp, JSON.stringify(project, null, 2), 'utf-8')
+    await fs.writeFile(tmp, JSON.stringify(project), 'utf-8')
     const version = await dataVersion(tmp)
     if (expected === undefined) {
       await fs.rename(tmp, target)

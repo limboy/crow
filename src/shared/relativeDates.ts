@@ -63,15 +63,28 @@ export const isRelativeDay = (value: unknown): value is RelativeDay =>
 export const isRelativeRange = (value: unknown): value is RelativeRange =>
   isKey(RELATIVE_RANGES, value)
 
+const dayCache = new Map<string, string>()
+const rangeCache = new Map<string, [string, string]>()
+
 /** The day a filter value names; one already written as a date is itself. */
 export function resolveDay(value: string, today: string): string {
   if (!isRelativeDay(value)) return value
-  return shift(today, { yesterday: -1, today: 0, tomorrow: 1 }[value])
+  const key = `${today}\0${value}`
+  let hit = dayCache.get(key)
+  if (hit !== undefined) return hit
+  if (dayCache.size > 256) dayCache.clear()
+  hit = shift(today, { yesterday: -1, today: 0, tomorrow: 1 }[value])
+  dayCache.set(key, hit)
+  return hit
 }
 
 /** First and last day of a span, both included. The rolling ones count today
  *  as their first or last day. Weeks start on Monday, as the calendar's do. */
 export function resolveRange(range: RelativeRange, today: string): [string, string] {
+  const key = `${today}\0${range}`
+  const hit = rangeCache.get(key)
+  if (hit !== undefined) return hit
+  if (rangeCache.size > 256) rangeCache.clear()
   const [year, month, date] = today.split('-').map(Number)
   const week = (offset: number): [string, string] => {
     const sinceMonday = (new Date(year, month - 1, date, 12).getDay() + 6) % 7
@@ -82,28 +95,42 @@ export function resolveRange(range: RelativeRange, today: string): [string, stri
     dayOf(new Date(year, month - 1 + offset, 1, 12)),
     dayOf(new Date(year, month + offset, 0, 12))
   ]
+  let result: [string, string]
   switch (range) {
     case 'thisWeek':
-      return week(0)
+      result = week(0)
+      break
     case 'nextWeek':
-      return week(1)
+      result = week(1)
+      break
     case 'lastWeek':
-      return week(-1)
+      result = week(-1)
+      break
     case 'thisMonth':
-      return monthAt(0)
+      result = monthAt(0)
+      break
     case 'nextMonth':
-      return monthAt(1)
+      result = monthAt(1)
+      break
     case 'lastMonth':
-      return monthAt(-1)
+      result = monthAt(-1)
+      break
     case 'thisYear':
-      return [`${today.slice(0, 4)}-01-01`, `${today.slice(0, 4)}-12-31`]
+      result = [`${today.slice(0, 4)}-01-01`, `${today.slice(0, 4)}-12-31`]
+      break
     case 'next7Days':
-      return [today, shift(today, 6)]
+      result = [today, shift(today, 6)]
+      break
     case 'next30Days':
-      return [today, shift(today, 29)]
+      result = [today, shift(today, 29)]
+      break
     case 'last7Days':
-      return [shift(today, -6), today]
+      result = [shift(today, -6), today]
+      break
     case 'last30Days':
-      return [shift(today, -29), today]
+      result = [shift(today, -29), today]
+      break
   }
+  rangeCache.set(key, result)
+  return result
 }

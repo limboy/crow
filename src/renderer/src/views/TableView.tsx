@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react'
 import type { Field, Table, RecordRow, SortRule, View } from '@shared/types'
 import { Button } from '@/components/ui/button'
@@ -14,6 +14,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle
 } from '@/components/ui/alert-dialog'
+import type { AudioPlayback } from '@/components/AudioPlayer'
 import { ChoiceBadge } from '@/components/ChoiceBadge'
 import { FieldDialog } from '@/components/FieldDialog'
 import { NoMatches } from '@/components/NoMatches'
@@ -43,7 +44,7 @@ import * as ops from '@/lib/ops'
 import { useToday } from '@/lib/today'
 import { useProjectTables } from '@/lib/relations'
 import type { TableUpdater } from '@/lib/queries'
-import { rowHeightInfo } from '@/lib/rowHeight'
+import { rowHeightInfo, type RowHeightInfo } from '@/lib/rowHeight'
 import { updateRowSelection } from '@/lib/rowSelection'
 import { useGridClipboard } from '@/lib/useGridClipboard'
 import { cn } from '@/lib/utils'
@@ -267,34 +268,79 @@ export function TableView({
     () => displayedRecords.map((record) => record.id),
     [displayedRecords]
   )
+  const displayedRecordIndexById = useMemo(() => {
+    const map = new Map<string, number>()
+    for (let i = 0; i < displayedRecords.length; i++) map.set(displayedRecords[i].id, i)
+    return map
+  }, [displayedRecords])
+  const visibleFieldIndexById = useMemo(() => {
+    const map = new Map<string, number>()
+    for (let i = 0; i < visibleFields.length; i++) map.set(visibleFields[i].id, i)
+    return map
+  }, [visibleFields])
   const find = useViewFind(displayedRecords, visibleFields, tables)
+  const matchedFieldsByRecordId = useMemo(() => {
+    if (find.matches.length === 0) return null
+    const map = new Map<string, Set<string>>()
+    for (let i = 0; i < find.matches.length; i++) {
+      const m = find.matches[i]
+      let set = map.get(m.recordId)
+      if (!set) {
+        set = new Set<string>()
+        map.set(m.recordId, set)
+      }
+      set.add(m.fieldId)
+    }
+    return map
+  }, [find.matches])
 
   const heightInfo = rowHeightInfo(config.rowHeight)
 
-  // Only the rows the viewport is over get rendered. A few thousand records is
-  // otherwise tens of thousands of cells — many of them an <img> or an
-  // <audio> — for the browser to lay out and for React to walk on every
-  // selection, keystroke and edit.
-  const [scrollTop, setScrollTop] = useState(0)
-  const [viewportHeight, setViewportHeight] = useState(0)
+  // Only the rows the viewport is over get rendered. Keeping the rendered
+  // slice as `[first, last]` rather than raw pixel `scrollTop` avoids
+  // re-rendering the grid on scroll frames that don't cross a row boundary.
+  const scrollTopRef = useRef(0)
+  const viewportHeightRef = useRef(0)
   const rows = useMemo(
     () => layOutRows(groups, derived, heightInfo.px, collapsedGroups),
     [groups, derived, heightInfo.px, collapsedGroups]
+  )
+  const computeRange = useCallback(
+    (items: VirtualRow[], top: number, vh: number): { first: number; last: number } => {
+      if (items.length === 0) return { first: 0, last: -1 }
+      return {
+        first: rowIndexAt(items, top - OVERSCAN),
+        last: rowIndexAt(items, top + vh + OVERSCAN)
+      }
+    },
+    []
+  )
+  const [windowRange, setWindowRange] = useState<{ first: number; last: number }>(() =>
+    computeRange(rows.items, 0, 0)
   )
 
   useLayoutEffect(() => {
     const el = gridRef.current
     if (!el) return
-    const measure = (): void => setViewportHeight(el.clientHeight)
-    measure()
-    const observer = new ResizeObserver(measure)
+    const syncRange = (): void => {
+      viewportHeightRef.current = el.clientHeight
+      scrollTopRef.current = el.scrollTop
+      const next = computeRange(rows.items, el.scrollTop, el.clientHeight)
+      setWindowRange((prev) =>
+        prev.first === next.first && prev.last === next.last ? prev : next
+      )
+    }
+    syncRange()
+    const observer = new ResizeObserver(syncRange)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [])
+  }, [rows.items, computeRange])
 
-  const firstRow = rowIndexAt(rows.items, scrollTop - OVERSCAN)
-  const lastRow = rowIndexAt(rows.items, scrollTop + viewportHeight + OVERSCAN)
-  const windowedRows = rows.items.slice(firstRow, lastRow + 1)
+  const firstRow =
+    rows.items.length === 0 ? 0 : Math.min(windowRange.first, rows.items.length - 1)
+  const lastRow =
+    rows.items.length === 0 ? -1 : Math.min(windowRange.last, rows.items.length - 1)
+  const windowedRows = lastRow >= firstRow ? rows.items.slice(firstRow, lastRow + 1) : []
   // Empty rows standing in for everything above and below the window, so the
   // scrollbar spans the whole table and the rows in view sit at their real
   // offsets.
@@ -315,12 +361,16 @@ export function TableView({
       const next = el.scrollTop > above ? above : el.scrollTop < below ? below : el.scrollTop
       if (next === el.scrollTop) return
       el.scrollTop = next
+      scrollTopRef.current = next
       // Render the window for where we just scrolled to as part of this same
       // update, so whatever wanted the row visible — focus, autoplay — finds
       // it mounted.
-      setScrollTop(next)
+      const range = computeRange(rows.items, next, el.clientHeight)
+      setWindowRange((prev) =>
+        prev.first === range.first && prev.last === range.last ? prev : range
+      )
     },
-    [rows]
+    [rows, computeRange]
   )
 
   // A match can be anywhere in the table, including far outside the window, so
@@ -381,38 +431,41 @@ export function TableView({
     update
   })
 
-  const moveCell = (cell: CellAddress, move: CellMove): void => {
-    const rowIndex = displayedRecords.findIndex((record) => record.id === cell.recordId)
-    const columnIndex = visibleFields.findIndex((field) => field.id === cell.fieldId)
-    if (rowIndex < 0 || columnIndex < 0) return
+  const moveCell = useCallback(
+    (cell: CellAddress, move: CellMove): void => {
+      const rowIndex = displayedRecordIndexById.get(cell.recordId)
+      const columnIndex = visibleFieldIndexById.get(cell.fieldId)
+      if (rowIndex === undefined || columnIndex === undefined) return
 
-    let nextRow = rowIndex
-    let nextColumn = columnIndex
-    if (move === 'next' || move === 'previous') {
-      const currentIndex = rowIndex * visibleFields.length + columnIndex
-      const nextIndex = currentIndex + (move === 'next' ? 1 : -1)
-      if (nextIndex < 0 || nextIndex >= displayedRecords.length * visibleFields.length) return
-      nextRow = Math.floor(nextIndex / visibleFields.length)
-      nextColumn = nextIndex % visibleFields.length
-    } else {
-      if (move === 'up') nextRow -= 1
-      if (move === 'down') nextRow += 1
-      if (move === 'left') nextColumn -= 1
-      if (move === 'right') nextColumn += 1
-      if (
-        nextRow < 0 ||
-        nextRow >= displayedRecords.length ||
-        nextColumn < 0 ||
-        nextColumn >= visibleFields.length
-      ) {
-        return
+      let nextRow = rowIndex
+      let nextColumn = columnIndex
+      if (move === 'next' || move === 'previous') {
+        const currentIndex = rowIndex * visibleFields.length + columnIndex
+        const nextIndex = currentIndex + (move === 'next' ? 1 : -1)
+        if (nextIndex < 0 || nextIndex >= displayedRecords.length * visibleFields.length) return
+        nextRow = Math.floor(nextIndex / visibleFields.length)
+        nextColumn = nextIndex % visibleFields.length
+      } else {
+        if (move === 'up') nextRow -= 1
+        if (move === 'down') nextRow += 1
+        if (move === 'left') nextColumn -= 1
+        if (move === 'right') nextColumn += 1
+        if (
+          nextRow < 0 ||
+          nextRow >= displayedRecords.length ||
+          nextColumn < 0 ||
+          nextColumn >= visibleFields.length
+        ) {
+          return
+        }
       }
-    }
 
-    const recordId = displayedRecords[nextRow].id
-    ensureRecordVisible(recordId)
-    setSelectedCell({ recordId, fieldId: visibleFields[nextColumn].id })
-  }
+      const recordId = displayedRecords[nextRow].id
+      ensureRecordVisible(recordId)
+      setSelectedCell({ recordId, fieldId: visibleFields[nextColumn].id })
+    },
+    [displayedRecordIndexById, visibleFieldIndexById, displayedRecords, visibleFields, ensureRecordVisible]
+  )
 
   const handleGridKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
     // React hands this keys pressed in a cell's popover and in the column menus
@@ -454,8 +507,10 @@ export function TableView({
       return
     }
 
-    const field = visibleFields.find((candidate) => candidate.id === selectedCell.fieldId)
-    const record = displayedRecords.find((candidate) => candidate.id === selectedCell.recordId)
+    const fieldIdx = visibleFieldIndexById.get(selectedCell.fieldId)
+    const recordIdx = displayedRecordIndexById.get(selectedCell.recordId)
+    const field = fieldIdx !== undefined ? visibleFields[fieldIdx] : undefined
+    const record = recordIdx !== undefined ? displayedRecords[recordIdx] : undefined
     if (!field || !record) return
 
     // Enter edits the cell, and once more moves on to the one below. Boxes and
@@ -520,52 +575,59 @@ export function TableView({
   // cell. Do not leave keyboard navigation pointing at an invisible address.
   useEffect(() => {
     if (selectedCell) {
-      const recordIsVisible = displayedRecords.some((record) => record.id === selectedCell.recordId)
-      const fieldIsVisible = visibleFields.some((field) => field.id === selectedCell.fieldId)
+      const recordIsVisible = displayedRecordIndexById.has(selectedCell.recordId)
+      const fieldIsVisible = visibleFieldIndexById.has(selectedCell.fieldId)
       if (!recordIsVisible || !fieldIsVisible) {
         setSelectedCell(null)
         setEditingCell(null)
       }
     }
     if (previewCell) {
-      const recordIsVisible = displayedRecords.some((record) => record.id === previewCell.recordId)
-      const fieldIsVisible = visibleFields.some((field) => field.id === previewCell.fieldId)
+      const recordIsVisible = displayedRecordIndexById.has(previewCell.recordId)
+      const fieldIsVisible = visibleFieldIndexById.has(previewCell.fieldId)
       if (!recordIsVisible || !fieldIsVisible) {
         setPreviewCell(null)
       }
     }
-  }, [displayedRecords, previewCell, selectedCell, visibleFields])
+  }, [displayedRecordIndexById, previewCell, selectedCell, visibleFieldIndexById])
 
-  const previewRecord = previewCell
-    ? displayedRecords.find((candidate) => candidate.id === previewCell.recordId) ?? null
-    : null
-  const previewField =
-    previewCell && previewRecord
-      ? visibleFields.find((candidate) => candidate.id === previewCell.fieldId) ?? null
-      : null
+  const previewRecordIdx = previewCell
+    ? displayedRecordIndexById.get(previewCell.recordId)
+    : undefined
+  const previewRecord = previewRecordIdx !== undefined ? displayedRecords[previewRecordIdx] : null
+  const previewFieldIdx =
+    previewCell && previewRecord ? visibleFieldIndexById.get(previewCell.fieldId) : undefined
+  const previewField = previewFieldIdx !== undefined ? visibleFields[previewFieldIdx] : null
 
   // Counted over the rows on screen, which leaves out the ones in collapsed
   // groups as well as the ones a filter hides.
-  const selectedVisibleCount = displayedRecords.reduce(
-    (count, r) => (selectedRowIds.has(r.id) ? count + 1 : count),
-    0
-  )
+  const selectedVisibleCount = useMemo(() => {
+    if (selectedRowIds.size === 0) return 0
+    let count = 0
+    for (let i = 0; i < displayedRecords.length; i++) {
+      if (selectedRowIds.has(displayedRecords[i].id)) count++
+    }
+    return count
+  }, [displayedRecords, selectedRowIds])
   const allVisibleSelected =
     displayedRecords.length > 0 && selectedVisibleCount === displayedRecords.length
   const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected
 
-  const toggleRowSelected = (recordId: string, checked: boolean, extend = false): void => {
-    // Shift-clicking a row checkbox can also extend the browser's native text
-    // selection across the grid. Keep only the table's range selection visible.
-    if (extend) window.getSelection()?.removeAllRanges()
+  const toggleRowSelected = useCallback(
+    (recordId: string, checked: boolean, extend = false): void => {
+      // Shift-clicking a row checkbox can also extend the browser's native text
+      // selection across the grid. Keep only the table's range selection visible.
+      if (extend) window.getSelection()?.removeAllRanges()
 
-    const anchorId = rowSelectionAnchorRef.current
-    const canExtend = extend && anchorId !== null && displayedRecordIds.includes(anchorId)
-    setSelectedRowIds((prev) =>
-      updateRowSelection(prev, displayedRecordIds, anchorId, recordId, checked, canExtend)
-    )
-    if (!canExtend) rowSelectionAnchorRef.current = recordId
-  }
+      const anchorId = rowSelectionAnchorRef.current
+      const canExtend = extend && anchorId !== null && displayedRecordIndexById.has(anchorId)
+      setSelectedRowIds((prev) =>
+        updateRowSelection(prev, displayedRecordIds, anchorId, recordId, checked, canExtend)
+      )
+      if (!canExtend) rowSelectionAnchorRef.current = recordId
+    },
+    [displayedRecordIds, displayedRecordIndexById]
+  )
 
   const toggleSelectAll = (checked: boolean): void => {
     rowSelectionAnchorRef.current = null
@@ -620,55 +682,64 @@ export function TableView({
     update((p) => changeField(p, field, tables).table)
   }
 
-  const deleteSingleRecord = async (recordId: string): Promise<void> => {
-    if (!(await confirmDeleteRecords())) return
-    update((p) => ops.deleteRecord(p, recordId))
-  }
+  const deleteSingleRecord = useCallback(
+    async (recordId: string): Promise<void> => {
+      if (!(await confirmDeleteRecords())) return
+      update((p) => ops.deleteRecord(p, recordId))
+    },
+    [update]
+  )
 
-  const openRowContextMenu = (record: RecordRow) => async (e: React.MouseEvent): Promise<void> => {
-    e.preventDefault()
-    // Insert above/below splice into the underlying record order, which is
-    // meaningless once a sort reorders how rows actually display.
-    const isSorted = config.sorts.length > 0
-    const action = await window.api.showContextMenu([
-      { id: 'expand', label: 'Expand record' },
-      { id: 'sep-1', label: '', type: 'separator' },
-      ...(isSorted
-        ? []
-        : [
-            { id: 'insert-above', label: 'Insert record above' },
-            { id: 'insert-below', label: 'Insert record below' }
-          ]),
-      { id: 'duplicate', label: 'Duplicate record' },
-      { id: 'sep-2', label: '', type: 'separator' },
-      { id: 'delete', label: 'Delete record', danger: true }
-    ])
-    switch (action) {
-      case 'insert-above':
-        update((p) => ops.insertRecordAbove(p, record.id))
-        break
-      case 'insert-below':
-        update((p) => ops.insertRecordBelow(p, record.id))
-        break
-      case 'duplicate':
-        update((p) => ops.duplicateRecord(p, record.id))
-        break
-      case 'expand':
-        onOpenRecord(record.id)
-        break
-      case 'delete':
-        void deleteSingleRecord(record.id)
-        break
-    }
-  }
+  const handleRowContextMenu = useCallback(
+    async (record: RecordRow, e: React.MouseEvent): Promise<void> => {
+      e.preventDefault()
+      // Insert above/below splice into the underlying record order, which is
+      // meaningless once a sort reorders how rows actually display.
+      const isSorted = config.sorts.length > 0
+      const action = await window.api.showContextMenu([
+        { id: 'expand', label: 'Expand record' },
+        { id: 'sep-1', label: '', type: 'separator' },
+        ...(isSorted
+          ? []
+          : [
+              { id: 'insert-above', label: 'Insert record above' },
+              { id: 'insert-below', label: 'Insert record below' }
+            ]),
+        { id: 'duplicate', label: 'Duplicate record' },
+        { id: 'sep-2', label: '', type: 'separator' },
+        { id: 'delete', label: 'Delete record', danger: true }
+      ])
+      switch (action) {
+        case 'insert-above':
+          update((p) => ops.insertRecordAbove(p, record.id))
+          break
+        case 'insert-below':
+          update((p) => ops.insertRecordBelow(p, record.id))
+          break
+        case 'duplicate':
+          update((p) => ops.duplicateRecord(p, record.id))
+          break
+        case 'expand':
+          onOpenRecord(record.id)
+          break
+        case 'delete':
+          void deleteSingleRecord(record.id)
+          break
+      }
+    },
+    [config.sorts.length, update, onOpenRecord, deleteSingleRecord]
+  )
 
-  const patchConfig = (patch: Partial<TableViewType['config']>): void => {
-    update((p) =>
-      ops.patchView(p, view.id, (v) =>
-        v.type === 'table' ? { ...v, config: { ...v.config, ...patch } } : v
+  const patchConfig = useCallback(
+    (patch: Partial<TableViewType['config']>): void => {
+      update((p) =>
+        ops.patchView(p, view.id, (v) =>
+          v.type === 'table' ? { ...v, config: { ...v.config, ...patch } } : v
+        )
       )
-    )
-  }
+    },
+    [update, view.id]
+  )
 
   /** Sorts by a column first, leaving the view's other sorts to break ties. */
   const sortByField = (fieldId: string, direction: SortRule['direction'] | undefined): void => {
@@ -676,11 +747,21 @@ export function TableView({
     patchConfig({ sorts: direction ? [{ fieldId, direction }, ...others] : others })
   }
 
-  const columnWidth = (fieldId: string): number =>
-    liveWidth?.fieldId === fieldId
-      ? liveWidth.width
-      : (config.columnWidths?.[fieldId] ??
-        (fieldId === table.fields[0]?.id ? DEFAULT_TITLE_WIDTH : DEFAULT_COLUMN_WIDTH))
+  const titleFieldId = table.fields[0]?.id
+  const columnWidth = useCallback(
+    (fieldId: string): number =>
+      liveWidth?.fieldId === fieldId
+        ? liveWidth.width
+        : (config.columnWidths?.[fieldId] ??
+          (fieldId === titleFieldId ? DEFAULT_TITLE_WIDTH : DEFAULT_COLUMN_WIDTH)),
+    [liveWidth, config.columnWidths, titleFieldId]
+  )
+
+  const handleSummaryChange = useCallback(
+    (fieldId: string, key: NonNullable<TableViewType['config']['summaries']>[string]) =>
+      patchConfig({ summaries: { ...config.summaries, [fieldId]: key } }),
+    [patchConfig, config.summaries]
+  )
 
   // Drop the local drag override only once the persisted config has actually
   // caught up to it — clearing it eagerly on mouseup can render one frame
@@ -718,18 +799,23 @@ export function TableView({
     target && (() => update((p) => ops.moveViewField(p, view.id, field.id, target.id)))
 
   const frozenCount = Math.min(config.frozenColumns ?? 1, visibleFields.length)
-  const stickyLefts: (number | undefined)[] = []
-  {
+  const columnWidths = useMemo(
+    () => visibleFields.map((f) => columnWidth(f.id)),
+    [visibleFields, columnWidth]
+  )
+  const stickyLefts = useMemo(() => {
+    const lefts: (number | undefined)[] = new Array(visibleFields.length)
     let offset = GUTTER_WIDTH
     for (let i = 0; i < visibleFields.length; i++) {
       if (i < frozenCount) {
-        stickyLefts.push(offset)
-        offset += columnWidth(visibleFields[i].id)
+        lefts[i] = offset
+        offset += columnWidths[i]
       } else {
-        stickyLefts.push(undefined)
+        lefts[i] = undefined
       }
     }
-  }
+    return lefts
+  }, [visibleFields.length, frozenCount, columnWidths])
 
   const startColumnDrag = (
     field: Field,
@@ -918,125 +1004,36 @@ export function TableView({
       f.type !== 'image' && f.type !== 'audio' && f.type !== 'video' && f.type !== 'attachment'
   )
 
-  const renderRecordRow = (record: RecordRow, number: number): React.JSX.Element => {
-    const isSelected = selectedRowIds.has(record.id)
-    const colors = recordColors(record, config.colorRules, table.fields, today, tables)
-    return (
-      <tr
-        key={record.id}
-        className={cn(
-          'group/row border-b transition-colors hover:bg-muted/40',
-          colors.row && !isSelected && ROW_TINT_CLASSES[colors.row],
-          isSelected && 'bg-accent/40'
-        )}
-        onContextMenu={(e) => void openRowContextMenu(record)(e)}
-      >
-        <td
-          className={cn(
-            heightInfo.rowClass,
-            'sticky left-0 z-[2] w-11 min-w-11 border-b border-r text-center',
-            heightInfo.lineClamp > 1 ? 'align-top pt-1.5' : 'align-middle',
-            isSelected
-              ? 'bg-[color-mix(in_oklch,var(--accent)_40%,var(--background))]'
-              : colors.row
-                ? STICKY_ROW_TINT_CLASSES[colors.row]
-                : 'bg-background group-hover/row:bg-[color-mix(in_oklch,var(--muted)_40%,var(--background))]'
-          )}
-        >
-          <span
-            className={cn(
-              'text-xs tabular-nums text-muted-foreground',
-              isSelected ? 'invisible' : 'group-hover/row:invisible'
-            )}
-          >
-            {number}
-          </span>
-          <div
-            className={cn(
-              'absolute inset-0 justify-center',
-              heightInfo.lineClamp > 1 ? 'items-start pt-1.5' : 'items-center',
-              isSelected ? 'flex' : 'hidden group-hover/row:flex'
-            )}
-          >
-            <Checkbox
-              checked={isSelected}
-              onMouseDown={(event) => {
-                if (event.shiftKey) event.preventDefault()
-              }}
-              onCheckedChange={(checked, details) =>
-                toggleRowSelected(
-                  record.id,
-                  checked === true,
-                  (details.event instanceof MouseEvent ||
-                    details.event instanceof KeyboardEvent) &&
-                    details.event.shiftKey
-                )
-              }
-              aria-label={`Select record ${number}`}
-            />
-          </div>
-        </td>
-        {visibleFields.map((field, columnIndex) => (
-          <TableCell
-            key={field.id}
-            projectId={projectId}
-            field={field}
-            record={record}
-            update={update}
-            heightInfo={heightInfo}
-            width={columnWidth(field.id)}
-            stickyLeft={stickyLefts[columnIndex]}
-            isLastFrozen={frozenCount > 0 && columnIndex === frozenCount - 1}
-            rowColor={colors.row}
-            cellColor={colors.cells[field.id]}
-            rowSelected={isSelected}
-            audioPlayback={
-              field.type === 'audio'
-                ? {
-                    groupId: `${view.id}:${field.id}`,
-                    order: audioPlaylists.get(field.id)?.orderById.get(record.id) ?? 0,
-                    total: audioPlaylists.get(field.id)?.ids.length ?? 0,
-                    autoPlayNext:
-                      config.audioPlayback?.[field.id]?.autoPlayNext ?? true,
-                    repeatMode: config.audioPlayback?.[field.id]?.repeatMode ?? 'off',
-                    shuffleMode: config.audioPlayback?.[field.id]?.shuffleMode ?? 'off',
-                    requestPlay: (order) => requestAudioPlay(field.id, order),
-                    autoPlayToken:
-                      audioRequest?.recordId === record.id && audioRequest.fieldId === field.id
-                        ? audioRequest.token
-                        : undefined
-                  }
-                : undefined
-            }
-            selected={
-              selectedCell?.recordId === record.id && selectedCell?.fieldId === field.id
-            }
-            editing={
-              editingCell?.recordId === record.id && editingCell?.fieldId === field.id
-            }
-            editSeed={
-              editingCell?.recordId === record.id && editingCell?.fieldId === field.id
-                ? editingCell.seed
-                : undefined
-            }
-            find={find}
-            onSelect={() => setSelectedCell({ recordId: record.id, fieldId: field.id })}
-            onEdit={(seed) => {
-              setSelectedCell({ recordId: record.id, fieldId: field.id })
-              setEditingCell({ recordId: record.id, fieldId: field.id, seed })
-            }}
-            onCommit={(move) => {
-              setEditingCell(null)
-              if (move) moveCell({ recordId: record.id, fieldId: field.id }, move)
-            }}
-            onCancel={() => setEditingCell(null)}
-            onOpenRecord={columnIndex === 0 ? () => onOpenRecord(record.id) : undefined}
-          />
-        ))}
-        <td />
-      </tr>
-    )
-  }
+  const handleCellSelect = useCallback((recordId: string, fieldId: string) => {
+    setSelectedCell({ recordId, fieldId })
+  }, [])
+  const handleCellEdit = useCallback((recordId: string, fieldId: string, seed?: string) => {
+    setSelectedCell({ recordId, fieldId })
+    setEditingCell({ recordId, fieldId, seed })
+  }, [])
+  const handleCellCommit = useCallback(
+    (recordId: string, fieldId: string, move?: CellMove) => {
+      setEditingCell(null)
+      if (move) moveCell({ recordId, fieldId }, move)
+    },
+    [moveCell]
+  )
+  const handleCellCancel = useCallback(() => setEditingCell(null), [])
+
+  const handleGridScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      const el = e.currentTarget
+      if (summaryBarRef.current) summaryBarRef.current.scrollLeft = el.scrollLeft
+      const nextTop = el.scrollTop
+      if (nextTop === scrollTopRef.current) return
+      scrollTopRef.current = nextTop
+      const next = computeRange(rows.items, nextTop, viewportHeightRef.current)
+      setWindowRange((prev) =>
+        prev.first === next.first && prev.last === next.last ? prev : next
+      )
+    },
+    [rows.items, computeRange]
+  )
 
   return (
     <div className="flex h-full flex-col">
@@ -1132,10 +1129,7 @@ export function TableView({
         // The summary bar sits outside this container so it stays pinned to the
         // bottom; keeping its scroll position in step is what lines its cells up
         // with the columns.
-        onScroll={(e) => {
-          if (summaryBarRef.current) summaryBarRef.current.scrollLeft = e.currentTarget.scrollLeft
-          setScrollTop(e.currentTarget.scrollTop)
-        }}
+        onScroll={handleGridScroll}
         onKeyDown={handleGridKeyDown}
       >
         <table ref={tableRef} className="min-w-full table-fixed border-separate border-spacing-0 text-sm">
@@ -1240,7 +1234,53 @@ export function TableView({
                   colSpan={visibleFields.length + 2}
                 />
               ) : (
-                renderRecordRow(row.record, row.number)
+                <TableRecordRow
+                  key={row.record.id}
+                  projectId={projectId}
+                  viewId={view.id}
+                  record={row.record}
+                  number={row.number}
+                  isSelected={selectedRowIds.has(row.record.id)}
+                  visibleFields={visibleFields}
+                  allFields={table.fields}
+                  tables={tables}
+                  today={today}
+                  colorRules={config.colorRules}
+                  heightInfo={heightInfo}
+                  columnWidths={columnWidths}
+                  stickyLefts={stickyLefts}
+                  frozenCount={frozenCount}
+                  audioPlaylists={audioPlaylists}
+                  audioPlaybackConfig={config.audioPlayback}
+                  audioRequestFieldId={
+                    audioRequest?.recordId === row.record.id ? audioRequest.fieldId : undefined
+                  }
+                  audioRequestToken={
+                    audioRequest?.recordId === row.record.id ? audioRequest.token : undefined
+                  }
+                  requestAudioPlay={requestAudioPlay}
+                  selectedFieldId={
+                    selectedCell?.recordId === row.record.id ? selectedCell.fieldId : undefined
+                  }
+                  editingFieldId={
+                    editingCell?.recordId === row.record.id ? editingCell.fieldId : undefined
+                  }
+                  editingSeed={
+                    editingCell?.recordId === row.record.id ? editingCell.seed : undefined
+                  }
+                  matchedFields={matchedFieldsByRecordId?.get(row.record.id)}
+                  activeFindFieldId={
+                    activeMatch?.recordId === row.record.id ? activeMatch.fieldId : undefined
+                  }
+                  update={update}
+                  onToggleRowSelected={toggleRowSelected}
+                  onContextMenu={handleRowContextMenu}
+                  onCellSelect={handleCellSelect}
+                  onCellEdit={handleCellEdit}
+                  onCellCommit={handleCellCommit}
+                  onCellCancel={handleCellCancel}
+                  onOpenRecord={onOpenRecord}
+                />
               )
             )}
             {bottomSpacer > 0 && (
@@ -1288,9 +1328,7 @@ export function TableView({
         columnWidth={columnWidth}
         gutterWidth={GUTTER_WIDTH}
         frozenCount={frozenCount}
-        onChange={(fieldId, key) =>
-          patchConfig({ summaries: { ...config.summaries, [fieldId]: key } })
-        }
+        onChange={handleSummaryChange}
         scrollRef={summaryBarRef}
       />
 
@@ -1380,9 +1418,183 @@ export function TableView({
   )
 }
 
+/** Memoized grid row so moving selection, scrolling across a row boundary, or
+ *  editing a single record leaves every unaffected row untouched. */
+const TableRecordRow = memo(function TableRecordRow({
+  projectId,
+  viewId,
+  record,
+  number,
+  isSelected,
+  visibleFields,
+  allFields,
+  tables,
+  today,
+  colorRules,
+  heightInfo,
+  columnWidths,
+  stickyLefts,
+  frozenCount,
+  audioPlaylists,
+  audioPlaybackConfig,
+  audioRequestFieldId,
+  audioRequestToken,
+  requestAudioPlay,
+  selectedFieldId,
+  editingFieldId,
+  editingSeed,
+  matchedFields,
+  activeFindFieldId,
+  update,
+  onToggleRowSelected,
+  onContextMenu,
+  onCellSelect,
+  onCellEdit,
+  onCellCommit,
+  onCellCancel,
+  onOpenRecord
+}: {
+  projectId: string
+  viewId: string
+  record: RecordRow
+  number: number
+  isSelected: boolean
+  visibleFields: Field[]
+  allFields: Field[]
+  tables: Table[]
+  today: string
+  colorRules: TableViewType['config']['colorRules']
+  heightInfo: RowHeightInfo
+  columnWidths: number[]
+  stickyLefts: (number | undefined)[]
+  frozenCount: number
+  audioPlaylists: Map<string, { ids: string[]; orderById: Map<string, number> }>
+  audioPlaybackConfig: TableViewType['config']['audioPlayback']
+  audioRequestFieldId?: string
+  audioRequestToken?: number
+  requestAudioPlay: (fieldId: string, order: number) => void
+  selectedFieldId?: string
+  editingFieldId?: string
+  editingSeed?: string
+  matchedFields?: Set<string>
+  activeFindFieldId?: string
+  update: TableUpdater
+  onToggleRowSelected: (recordId: string, checked: boolean, extend?: boolean) => void
+  onContextMenu: (record: RecordRow, e: React.MouseEvent) => Promise<void>
+  onCellSelect: (recordId: string, fieldId: string) => void
+  onCellEdit: (recordId: string, fieldId: string, seed?: string) => void
+  onCellCommit: (recordId: string, fieldId: string, move?: CellMove) => void
+  onCellCancel: () => void
+  onOpenRecord: (recordId: string) => void
+}): React.JSX.Element {
+  const colors = recordColors(record, colorRules, allFields, today, tables)
+
+  return (
+    <tr
+      className={cn(
+        'group/row border-b transition-colors hover:bg-muted/40',
+        colors.row && !isSelected && ROW_TINT_CLASSES[colors.row],
+        isSelected && 'bg-accent/40'
+      )}
+      onContextMenu={(e) => void onContextMenu(record, e)}
+    >
+      <td
+        className={cn(
+          heightInfo.rowClass,
+          'sticky left-0 z-[2] w-11 min-w-11 border-b border-r text-center',
+          heightInfo.lineClamp > 1 ? 'align-top pt-1.5' : 'align-middle',
+          isSelected
+            ? 'bg-[color-mix(in_oklch,var(--accent)_40%,var(--background))]'
+            : colors.row
+              ? STICKY_ROW_TINT_CLASSES[colors.row]
+              : 'bg-background group-hover/row:bg-[color-mix(in_oklch,var(--muted)_40%,var(--background))]'
+        )}
+      >
+        <span
+          className={cn(
+            'text-xs tabular-nums text-muted-foreground',
+            isSelected ? 'invisible' : 'group-hover/row:invisible'
+          )}
+        >
+          {number}
+        </span>
+        <div
+          className={cn(
+            'absolute inset-0 justify-center',
+            heightInfo.lineClamp > 1 ? 'items-start pt-1.5' : 'items-center',
+            isSelected ? 'flex' : 'hidden group-hover/row:flex'
+          )}
+        >
+          <Checkbox
+            checked={isSelected}
+            onMouseDown={(event) => {
+              if (event.shiftKey) event.preventDefault()
+            }}
+            onCheckedChange={(checked, details) =>
+              onToggleRowSelected(
+                record.id,
+                checked === true,
+                (details.event instanceof MouseEvent ||
+                  details.event instanceof KeyboardEvent) &&
+                  details.event.shiftKey
+              )
+            }
+            aria-label={`Select record ${number}`}
+          />
+        </div>
+      </td>
+      {visibleFields.map((field, columnIndex) => {
+        let audioPlayback: AudioPlayback | undefined
+        if (field.type === 'audio') {
+          const playlist = audioPlaylists.get(field.id)
+          const cfg = audioPlaybackConfig?.[field.id]
+          audioPlayback = {
+            groupId: `${viewId}:${field.id}`,
+            order: playlist?.orderById.get(record.id) ?? 0,
+            total: playlist?.ids.length ?? 0,
+            autoPlayNext: cfg?.autoPlayNext ?? true,
+            repeatMode: cfg?.repeatMode ?? 'off',
+            shuffleMode: cfg?.shuffleMode ?? 'off',
+            requestPlay: (order) => requestAudioPlay(field.id, order),
+            autoPlayToken: audioRequestFieldId === field.id ? audioRequestToken : undefined
+          }
+        }
+        return (
+          <TableCell
+            key={field.id}
+            projectId={projectId}
+            field={field}
+            record={record}
+            update={update}
+            heightInfo={heightInfo}
+            width={columnWidths[columnIndex]}
+            stickyLeft={stickyLefts[columnIndex]}
+            isLastFrozen={frozenCount > 0 && columnIndex === frozenCount - 1}
+            rowColor={colors.row}
+            cellColor={colors.cells[field.id]}
+            rowSelected={isSelected}
+            audioPlayback={audioPlayback}
+            selected={selectedFieldId === field.id}
+            editing={editingFieldId === field.id}
+            editSeed={editingFieldId === field.id ? editingSeed : undefined}
+            findMatched={matchedFields !== undefined && matchedFields.has(field.id)}
+            findActive={activeFindFieldId === field.id}
+            onSelect={onCellSelect}
+            onEdit={onCellEdit}
+            onCommit={onCellCommit}
+            onCancel={onCellCancel}
+            onOpenRecord={columnIndex === 0 ? onOpenRecord : undefined}
+          />
+        )
+      })}
+      <td />
+    </tr>
+  )
+})
+
 /** Fixed height (`h-8`, matching GROUP_HEADER_HEIGHT): the row layout the
  *  window is computed from has to know how tall this is without measuring it. */
-function GroupHeadingRow({
+const GroupHeadingRow = memo(function GroupHeadingRow({
   group,
   collapsed,
   onToggle,
@@ -1416,4 +1628,4 @@ function GroupHeadingRow({
       </td>
     </tr>
   )
-}
+})

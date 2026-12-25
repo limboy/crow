@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import { ChevronDown } from 'lucide-react'
 import type { Field, RecordRow, SummaryKey, Table } from '@shared/types'
 import {
@@ -23,7 +23,7 @@ const COUNT_FORMAT = new Intl.NumberFormat('en-US', { notation: 'compact' })
  * bottom however few rows there are; `scrollRef` is the element the table view
  * keeps horizontally in step with the grid.
  */
-export function SummaryBar({
+export const SummaryBar = memo(function SummaryBar({
   fields,
   records,
   tables,
@@ -90,9 +90,9 @@ export function SummaryBar({
       </div>
     </div>
   )
-}
+})
 
-function SummaryCell({
+const SummaryCell = memo(function SummaryCell({
   field,
   records,
   tables,
@@ -176,4 +176,4 @@ function SummaryCell({
       </DropdownMenu>
     </div>
   )
-}
+})

@@ -1,24 +1,49 @@
 import { migrateProject } from './migrate.ts'
-import type { Project } from './types'
+import type { Project, Table } from './types'
 
-/**
- * Three-way merge of a project that was changed in two places at once: in the
- * app's window, and in the document itself (by the CLI, a script, or a sync
- * service). `base` is the version both sides started from.
- *
- * Tables, fields, records and views are matched by id, so edits to different
- * records — or to different cells of one record — both survive. Where the two
- * sides disagree about the very same cell, `mine` wins: it's what the person
- * at the window is looking at. Something one side deleted stays deleted unless
- * the other side changed it, since a dropped edit is worse than an extra row.
- *
- * Returns `mine` itself when there was nothing to bring in, so callers can
- * tell by identity whether the merge changed anything.
- */
+/** Checks whether merging `base`, `mine`, and `theirs` touched any relation
+ *  fields or record relation values (or table/record membership) that could
+ *  leave a bidirectional relation pair out of sync. */
+function relationsMayNeedSync(base: Project, mine: Project, merged: Project): boolean {
+  if (merged.tables.length !== base.tables.length || merged.tables.length !== mine.tables.length) {
+    return true
+  }
+  const baseById = new Map<string, Table>()
+  for (let i = 0; i < base.tables.length; i++) baseById.set(base.tables[i].id, base.tables[i])
+
+  for (let t = 0; t < merged.tables.length; t++) {
+    const table = merged.tables[t]
+    const relFields = table.fields.filter((f) => f.type === 'relation')
+    const baseTable = baseById.get(table.id)
+    if (!baseTable) return true
+    if (table.fields !== baseTable.fields) {
+      if (relFields.length > 0 || baseTable.fields.some((f) => f.type === 'relation')) {
+        return true
+      }
+    }
+    if (relFields.length === 0) continue
+    if (table.records === baseTable.records) continue
+    if (table.records.length !== baseTable.records.length) return true
+    for (let i = 0; i < table.records.length; i++) {
+      const rec = table.records[i]
+      const old = baseTable.records[i]
+      if (rec === old) continue
+      if (rec.id !== old.id) return true
+      for (let f = 0; f < relFields.length; f++) {
+        const fid = relFields[f].id
+        if (!same(rec.values[fid], old.values[fid])) return true
+      }
+    }
+  }
+  return false
+}
+
 export function mergeProjects(base: Project, mine: Project, theirs: Project): Project {
   const merged = mergeValue(base, mine, theirs) as Project
+  if (merged === mine) return mine
   // Links are stored on both ends, and the sides may have changed one each.
-  return merged === mine ? mine : migrateProject(merged)
+  // Only run full relation normalization when a relation field or link changed.
+  return relationsMayNeedSync(base, mine, merged) ? migrateProject(merged) : merged
 }
 
 /**
@@ -76,16 +101,27 @@ export function same(a: unknown, b: unknown): boolean {
   return true
 }
 
+const itemListCache = new WeakMap<unknown[], boolean>()
+
 /** A list whose entries can be told apart by id. Duplicate ids (a malformed
  *  file) disqualify it: merging by id would drop all but one of them. */
 function isItemList(value: unknown): value is Item[] {
   if (!Array.isArray(value)) return false
+  const cached = itemListCache.get(value)
+  if (cached !== undefined) return cached
+  const len = value.length
   const ids = new Set<string>()
-  for (const item of value) {
-    if (!isBag(item) || typeof item.id !== 'string') return false
+  for (let i = 0; i < len; i++) {
+    const item = value[i]
+    if (!isBag(item) || typeof item.id !== 'string') {
+      itemListCache.set(value, false)
+      return false
+    }
     ids.add(item.id)
   }
-  return ids.size === value.length
+  const ok = ids.size === len
+  itemListCache.set(value, ok)
+  return ok
 }
 
 function isStringList(value: unknown): value is string[] {
@@ -93,28 +129,46 @@ function isStringList(value: unknown): value is string[] {
 }
 
 function mergeValue(base: unknown, mine: unknown, theirs: unknown, key?: string): unknown {
-  if (same(mine, theirs) || same(base, theirs)) return mine
-  if (same(base, mine)) return theirs
+  if (Object.is(mine, theirs) || Object.is(base, theirs)) return mine
   if (key === 'updatedAt' && typeof mine === 'string' && typeof theirs === 'string') {
+    if (mine === theirs || base === theirs) return mine
+    if (base === mine) return theirs
     return mine > theirs ? mine : theirs
   }
-  if (isItemList(mine) && isItemList(theirs)) {
-    return mergeItems(isItemList(base) ? base : [], mine, theirs)
+  if (isBag(mine) && isBag(theirs)) {
+    return mergeBags(isBag(base) ? base : {}, mine, theirs)
   }
-  if (isStringList(mine) && isStringList(theirs)) {
-    return mergeStrings(isStringList(base) ? base : [], mine, theirs)
+  if (Array.isArray(mine) && Array.isArray(theirs)) {
+    if (isItemList(mine) && isItemList(theirs)) {
+      return mergeItems(isItemList(base) ? base : [], mine, theirs)
+    }
+    if (isStringList(mine) && isStringList(theirs)) {
+      if (same(mine, theirs) || same(base, theirs)) return mine
+      if (same(base, mine)) return theirs
+      return mergeStrings(isStringList(base) ? base : [], mine, theirs)
+    }
   }
-  if (isBag(mine) && isBag(theirs)) return mergeBags(isBag(base) ? base : {}, mine, theirs)
+  if (Object.is(base, mine)) return theirs
+  if (same(mine, theirs) || same(base, theirs)) return mine
+  if (same(base, mine)) return theirs
   return mine
 }
 
 function mergeBags(base: Bag, mine: Bag, theirs: Bag): Bag {
   const merged: Bag = {}
   let changed = false
-  for (const key of new Set([...Object.keys(mine), ...Object.keys(theirs)])) {
+  for (const key in mine) {
     const value = mergeValue(base[key], mine[key], theirs[key], key)
     if (value !== mine[key]) changed = true
     if (value !== undefined) merged[key] = value
+  }
+  for (const key in theirs) {
+    if (key in mine) continue
+    const value = mergeValue(base[key], undefined, theirs[key], key)
+    if (value !== undefined) {
+      changed = true
+      merged[key] = value
+    }
   }
   return changed ? merged : mine
 }
@@ -122,17 +176,52 @@ function mergeBags(base: Bag, mine: Bag, theirs: Bag): Bag {
 /** Linked records, multi-select choices, hidden fields: what either side
  *  added is added, what either side removed is removed. */
 function mergeStrings(base: string[], mine: string[], theirs: string[]): string[] {
-  const kept = mine.filter((item) => theirs.includes(item) || !base.includes(item))
-  const added = theirs.filter((item) => !mine.includes(item) && !base.includes(item))
+  const baseSet = new Set(base)
+  const mineSet = new Set(mine)
+  const theirsSet = new Set(theirs)
+  const kept = mine.filter((item) => theirsSet.has(item) || !baseSet.has(item))
+  const added = theirs.filter((item) => !mineSet.has(item) && !baseSet.has(item))
   return [...kept, ...added]
 }
 
 function mergeItems(base: Item[], mine: Item[], theirs: Item[]): Item[] {
-  const baseById = new Map(base.map((item) => [item.id, item]))
-  const mineIds = new Set(mine.map((item) => item.id))
-  const theirsById = new Map(theirs.map((item) => [item.id, item]))
-  const untouched = (item: Item): boolean =>
-    baseById.has(item.id) && same(baseById.get(item.id), item)
+  // Fast path: same length and aligned ids across base, mine, and theirs
+  // (the common case when records are edited without additions, deletions,
+  // or reordering). Avoids allocating 5 O(N) Maps/Sets per merge.
+  const len = mine.length
+  if (len === base.length && len === theirs.length) {
+    let aligned = true
+    for (let i = 0; i < len; i++) {
+      const id = mine[i].id
+      if (base[i].id !== id || theirs[i].id !== id) {
+        aligned = false
+        break
+      }
+    }
+    if (aligned) {
+      let merged: Item[] | null = null
+      for (let i = 0; i < len; i++) {
+        const m = mine[i]
+        const next = mergeValue(base[i], m, theirs[i]) as Item
+        if (next !== m) {
+          if (!merged) merged = mine.slice()
+          merged[i] = next
+        }
+      }
+      return merged ?? mine
+    }
+  }
+
+  const baseById = new Map<string, Item>()
+  for (let i = 0; i < base.length; i++) baseById.set(base[i].id, base[i])
+  const mineIds = new Set<string>()
+  for (let i = 0; i < mine.length; i++) mineIds.add(mine[i].id)
+  const theirsById = new Map<string, Item>()
+  for (let i = 0; i < theirs.length; i++) theirsById.set(theirs[i].id, theirs[i])
+  const untouched = (item: Item): boolean => {
+    const prev = baseById.get(item.id)
+    return prev !== undefined && same(prev, item)
+  }
 
   const kept = new Map<string, Item>()
   for (const item of mine) {

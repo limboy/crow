@@ -30,43 +30,54 @@ const LEGACY_CREATED_AT_DATE_SOURCE = '__createdAt__'
  * into something openable rather than rejected, matching the app's habit of
  * skipping bad data instead of failing the whole load.
  */
-export function migrateProject(raw: Project | LegacyProject): Project {
+export function migrateProject(
+  raw: Project | LegacyProject,
+  options?: { inPlace?: boolean }
+): Project {
+  const inPlace = options?.inPlace === true
   const legacy = raw as Partial<LegacyProject> & Partial<Project>
   if (Array.isArray(legacy.tables)) {
-    return normalizeRelationPairs({ ...(raw as Project), tables: legacy.tables.map(normalizeTable) })
+    return normalizeRelationPairs({
+      ...(raw as Project),
+      tables: legacy.tables.map((t) => normalizeTable(t, inPlace))
+    })
   }
 
-  const table: Table = normalizeTable({
-    id: crypto.randomUUID(),
-    name: legacy.name?.trim() || 'Table',
-    fields: legacy.fields,
-    records: legacy.records,
-    views: legacy.views
-  })
+  const table: Table = normalizeTable(
+    {
+      id: crypto.randomUUID(),
+      name: legacy.name?.trim() || 'Table',
+      fields: legacy.fields,
+      records: legacy.records,
+      views: legacy.views
+    },
+    inPlace
+  )
   const { fields: _f, records: _r, views: _v, ...rest } = legacy
   return normalizeRelationPairs({ ...(rest as Project), tables: [table] })
 }
 
-function normalizeTable(table: Partial<Table>): Table {
-  return {
-    id: table.id ?? crypto.randomUUID(),
-    name: table.name ?? 'Table',
-    fields: Array.isArray(table.fields)
-      ? table.fields.map((field) => ({
+function normalizeTable(table: Partial<Table>, inPlace: boolean): Table {
+  const fields = Array.isArray(table.fields)
+    ? inPlace
+      ? table.fields
+      : table.fields.map((field) => ({
           ...field,
           relation: field.relation ? { ...field.relation } : undefined
         }))
-      : [],
-    records: Array.isArray(table.records)
-      ? table.records.map((record) => ({ ...record, values: { ...record.values } }))
-      : [],
+    : []
+  const records = Array.isArray(table.records)
+    ? inPlace
+      ? table.records
+      : table.records.map((record) => ({ ...record, values: { ...record.values } }))
+    : []
+  return {
+    id: table.id ?? crypto.randomUUID(),
+    name: table.name ?? 'Table',
+    fields,
+    records,
     views: Array.isArray(table.views) ? table.views.map(normalizeView) : []
   }
-}
-
-function relationIds(value: unknown): string[] {
-  if (!Array.isArray(value)) return []
-  return value.filter((id): id is string => typeof id === 'string')
 }
 
 function writeRelation(record: Table['records'][number], fieldId: string, ids: string[]): void {
@@ -90,10 +101,15 @@ function inverseName(table: Table, preferred: string): string {
  * a link merely because one half was saved by an older client.
  */
 function normalizeRelationPairs(project: Project): Project {
+  const tableById = new Map<string, Table>()
+  for (let i = 0; i < project.tables.length; i++) {
+    tableById.set(project.tables[i].id, project.tables[i])
+  }
+
   for (const table of project.tables) {
     for (const field of [...table.fields]) {
       if (field.type !== 'relation' || !field.relation) continue
-      const target = project.tables.find((candidate) => candidate.id === field.relation!.tableId)
+      const target = tableById.get(field.relation.tableId)
       if (!target) {
         field.relation.inverseFieldId ||= crypto.randomUUID()
         continue
@@ -131,7 +147,7 @@ function normalizeRelationPairs(project: Project): Project {
   for (const source of project.tables) {
     for (const field of source.fields) {
       if (field.type !== 'relation' || !field.relation) continue
-      const target = project.tables.find((candidate) => candidate.id === field.relation!.tableId)
+      const target = tableById.get(field.relation.tableId)
       const inverse = target?.fields.find(
         (candidate) =>
           candidate.id === field.relation!.inverseFieldId &&
@@ -143,49 +159,83 @@ function normalizeRelationPairs(project: Project): Project {
       if (processed.has(key)) continue
       processed.add(key)
 
-      const sourceIds = new Set(source.records.map((record) => record.id))
-      const targetIds = new Set(target.records.map((record) => record.id))
-      const edges = new Map(source.records.map((record) => [record.id, [] as string[]]))
-      source.records.forEach((record) => {
-        const ids = [...new Set(relationIds(record.values[field.id]))].filter((id) =>
-          targetIds.has(id)
-        )
-        edges.set(record.id, field.relation!.multiple ? ids : ids.slice(0, 1))
-      })
-      target.records.forEach((record) => {
-        relationIds(record.values[inverse.id]).forEach((sourceId) => {
-          if (!sourceIds.has(sourceId)) return
-          const ids = edges.get(sourceId)!
-          if (!ids.includes(record.id) && (field.relation!.multiple || ids.length === 0)) {
-            ids.push(record.id)
-          }
-        })
-      })
-
-      if (!inverse.relation.multiple) {
-        target.records.forEach((record) => {
-          const sources = source.records.filter((candidate) =>
-            edges.get(candidate.id)?.includes(record.id)
-          )
-          sources.slice(1).forEach((candidate) => {
-            edges.set(
-              candidate.id,
-              (edges.get(candidate.id) ?? []).filter((id) => id !== record.id)
-            )
-          })
-        })
+      const sourceIds = new Set<string>()
+      const edges = new Map<string, string[]>()
+      for (let i = 0; i < source.records.length; i++) {
+        const id = source.records[i].id
+        sourceIds.add(id)
+        edges.set(id, [])
+      }
+      const targetIds = new Set<string>()
+      for (let i = 0; i < target.records.length; i++) {
+        targetIds.add(target.records[i].id)
       }
 
-      source.records.forEach((record) => writeRelation(record, field.id, edges.get(record.id) ?? []))
-      const reverse = new Map(target.records.map((record) => [record.id, [] as string[]]))
-      source.records.forEach((record) => {
-        for (const targetId of edges.get(record.id) ?? []) {
-          reverse.get(targetId)?.push(record.id)
+      const forwardMultiple = field.relation.multiple
+      const fid = field.id
+      for (let i = 0; i < source.records.length; i++) {
+        const record = source.records[i]
+        const raw = record.values[fid]
+        if (!Array.isArray(raw) || raw.length === 0) continue
+        const out = edges.get(record.id)!
+        for (let j = 0; j < raw.length; j++) {
+          const tid = raw[j]
+          if (typeof tid !== 'string' || !targetIds.has(tid)) continue
+          if (out.length > 0 && out.includes(tid)) continue
+          out.push(tid)
+          if (!forwardMultiple) break
         }
-      })
-      target.records.forEach((record) =>
-        writeRelation(record, inverse.id, reverse.get(record.id) ?? [])
-      )
+      }
+
+      const invId = inverse.id
+      for (let i = 0; i < target.records.length; i++) {
+        const record = target.records[i]
+        const raw = record.values[invId]
+        if (!Array.isArray(raw) || raw.length === 0) continue
+        for (let j = 0; j < raw.length; j++) {
+          const sourceId = raw[j]
+          if (typeof sourceId !== 'string' || !sourceIds.has(sourceId)) continue
+          const ids = edges.get(sourceId)!
+          if (!ids.includes(record.id) && (forwardMultiple || ids.length === 0)) {
+            ids.push(record.id)
+          }
+        }
+      }
+
+      if (!inverse.relation.multiple) {
+        const claimed = new Set<string>()
+        for (let i = 0; i < source.records.length; i++) {
+          const id = source.records[i].id
+          const targets = edges.get(id)
+          if (!targets || targets.length === 0) continue
+          let kept: string[] | null = null
+          for (let j = 0; j < targets.length; j++) {
+            const targetId = targets[j]
+            if (claimed.has(targetId)) {
+              if (kept === null) kept = targets.slice(0, j)
+            } else {
+              claimed.add(targetId)
+              if (kept !== null) kept.push(targetId)
+            }
+          }
+          if (kept !== null) edges.set(id, kept)
+        }
+      }
+
+      const reverse = new Map<string, string[]>()
+      for (let i = 0; i < target.records.length; i++) reverse.set(target.records[i].id, [])
+      for (let i = 0; i < source.records.length; i++) {
+        const record = source.records[i]
+        const list = edges.get(record.id)!
+        writeRelation(record, fid, list)
+        for (let j = 0; j < list.length; j++) {
+          reverse.get(list[j])?.push(record.id)
+        }
+      }
+      for (let i = 0; i < target.records.length; i++) {
+        const record = target.records[i]
+        writeRelation(record, invId, reverse.get(record.id)!)
+      }
     }
   }
   return project

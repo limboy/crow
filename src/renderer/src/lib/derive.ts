@@ -9,19 +9,19 @@ import type {
   SortRule,
   Table
 } from '@shared/types'
-import { hasFilterValue, matchesFilterRule, rollupResultKind } from '@shared/filterRecords'
-import { localToday } from '@shared/relativeDates'
 import {
-  cellValue,
-  choiceById,
-  displayValue,
-  isEmptyValue,
-  operatorsFor
-} from './fields'
+  compileFilters,
+  matchesCompiledFilters,
+  rollupResultKind,
+  type CompiledFilters
+} from '@shared/filterRecords'
+import { localToday } from '@shared/relativeDates'
+import { cellValue, displayValue, isEmptyValue } from './fields'
 
-function fieldMap(fields: Field[]): Map<string, Field> {
-  return new Map(fields.map((f) => [f.id, f]))
-}
+const textCollator = new Intl.Collator(undefined)
+
+const textOfCell = (field: Field, record: RecordRow, all: Table[]): string =>
+  displayValue(field, cellValue(field, record), all)
 
 /** `today` is what relative dates are counted from. A caller that holds on to
  *  the result should pass useToday()'s, so as to filter again tomorrow. */
@@ -34,28 +34,64 @@ export function applyFilters(
   tables: Table[] = []
 ): RecordRow[] {
   if (filters.length === 0) return records
-  const byId = fieldMap(fields)
-  const valid = filters.filter((rule) => {
-    const field = byId.get(rule.fieldId)
-    if (!field) return false
-    const operator = operatorsFor(field).find((op) => op.value === rule.operator)
-    if (!operator) return false
-    return !operator.needsValue || hasFilterValue(rule)
-  })
-  if (valid.length === 0) return records
-  const textOf = (field: Field, record: RecordRow, all: Table[]): string =>
-    displayValue(field, cellValue(field, record), all)
-  const recordMatches = (record: RecordRow): boolean => {
-    const test = (rule: FilterRule): boolean =>
-      matchesFilterRule(record, rule, byId.get(rule.fieldId)!, today, tables, textOf)
-    return match === 'any' ? valid.some(test) : valid.every(test)
+  const compiled = compileFilters(filters, fields, match, today)
+  if (compiled.rules.length === 0) return records
+  const result: RecordRow[] = []
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i]
+    if (matchesCompiledFilters(record, compiled, tables, textOfCell)) {
+      result.push(record)
+    }
   }
-  return records.filter(recordMatches)
+  return result
 }
 
 export interface RecordColors {
   row?: ChoiceColor
   cells: Record<string, ChoiceColor>
+}
+
+const EMPTY_RECORD_COLORS: RecordColors = { cells: {} }
+
+interface CompiledColorRule {
+  target: ColorRule['target']
+  fieldId?: string
+  color: ChoiceColor
+  compiled: CompiledFilters
+}
+
+interface ColorRulesCacheEntry {
+  fields: Field[]
+  today: string
+  rules: CompiledColorRule[]
+}
+
+const compiledColorRulesCache = new WeakMap<ColorRule[], ColorRulesCacheEntry>()
+
+function getCompiledColorRules(
+  colorRules: ColorRule[],
+  fields: Field[],
+  today: string
+): CompiledColorRule[] {
+  const cached = compiledColorRulesCache.get(colorRules)
+  if (cached && cached.fields === fields && cached.today === today) {
+    return cached.rules
+  }
+  const rules: CompiledColorRule[] = []
+  for (let i = 0; i < colorRules.length; i++) {
+    const rule = colorRules[i]
+    if (rule.target === 'cell' && !rule.fieldId) continue
+    const compiled = compileFilters(rule.filters, fields, rule.filterMatch, today)
+    if (compiled.rules.length === 0) continue
+    rules.push({
+      target: rule.target,
+      fieldId: rule.fieldId,
+      color: rule.color,
+      compiled
+    })
+  }
+  compiledColorRulesCache.set(colorRules, { fields, today, rules })
+  return rules
 }
 
 /** Evaluates a view's conditional formatting rules for one record. First
@@ -69,71 +105,96 @@ export function recordColors(
   today: string = localToday(),
   tables: Table[] = []
 ): RecordColors {
-  const result: RecordColors = { cells: {} }
-  if (!colorRules || colorRules.length === 0) return result
-  const byId = fieldMap(fields)
-  const textOf = (field: Field, rec: RecordRow, all: Table[]): string =>
-    displayValue(field, cellValue(field, rec), all)
+  if (!colorRules || colorRules.length === 0) return EMPTY_RECORD_COLORS
+  const compiled = getCompiledColorRules(colorRules, fields, today)
+  if (compiled.length === 0) return EMPTY_RECORD_COLORS
 
-  for (const rule of colorRules) {
-    if (rule.target === 'row' && result.row) continue
-    if (rule.target === 'cell' && (!rule.fieldId || result.cells[rule.fieldId])) continue
-    const valid = rule.filters.filter((f) => {
-      const field = byId.get(f.fieldId)
-      if (!field) return false
-      const op = operatorsFor(field).find((o) => o.value === f.operator)
-      if (!op) return false
-      return !op.needsValue || hasFilterValue(f)
-    })
-    if (valid.length === 0) continue
-    const test = (f: FilterRule): boolean =>
-      matchesFilterRule(record, f, byId.get(f.fieldId)!, today, tables, textOf)
-    const matched = rule.filterMatch === 'any' ? valid.some(test) : valid.every(test)
-    if (!matched) continue
-    if (rule.target === 'row') result.row = rule.color
-    else if (rule.fieldId) result.cells[rule.fieldId] = rule.color
+  let row: ChoiceColor | undefined
+  let cells: Record<string, ChoiceColor> | undefined
+
+  for (let i = 0; i < compiled.length; i++) {
+    const rule = compiled[i]
+    if (rule.target === 'row' && row !== undefined) continue
+    if (rule.target === 'cell' && cells && rule.fieldId && cells[rule.fieldId] !== undefined) {
+      continue
+    }
+    if (!matchesCompiledFilters(record, rule.compiled, tables, textOfCell)) continue
+    if (rule.target === 'row') {
+      row = rule.color
+    } else if (rule.fieldId) {
+      if (!cells) cells = {}
+      cells[rule.fieldId] = rule.color
+    }
   }
-  return result
+  if (row === undefined && cells === undefined) return EMPTY_RECORD_COLORS
+  return { row, cells: cells ?? {} }
 }
 
-function compareValues(a: RecordRow, b: RecordRow, field: Field, tables: Table[]): number {
-  const va = cellValue(field, a)
-  const vb = cellValue(field, b)
-  const emptyA = isEmptyValue(field, va)
-  const emptyB = isEmptyValue(field, vb)
-  if (emptyA && emptyB) return 0
-  if (emptyA) return 1 // empties always sink to the bottom
-  if (emptyB) return -1
+type SortKeyKind = 'number' | 'string' | 'formula' | 'checkbox' | 'select' | 'iso'
 
+interface PreparedSort {
+  field: Field
+  direction: 1 | -1
+  kind: SortKeyKind
+  choiceIndex?: Map<string, number>
+}
+
+function prepareSort(sort: SortRule, field: Field): PreparedSort {
+  const direction = sort.direction === 'asc' ? 1 : -1
   switch (field.type) {
     case 'number':
     case 'rating':
-      return (va as number) - (vb as number)
-    case 'rollup': {
-      const kind = rollupResultKind(field)
-      if (kind === 'number') return (va as number) - (vb as number)
-      return String(va).localeCompare(String(vb))
-    }
+      return { field, direction, kind: 'number' }
+    case 'rollup':
+      return {
+        field,
+        direction,
+        kind: rollupResultKind(field) === 'number' ? 'number' : 'string'
+      }
     case 'formula':
-      if (typeof va === 'number' && typeof vb === 'number') return va - vb
-      return displayValue(field, va, tables).localeCompare(displayValue(field, vb, tables))
+      return { field, direction, kind: 'formula' }
     case 'checkbox':
-      return (va === true ? 0 : 1) - (vb === true ? 0 : 1)
-    // Both forms sort chronologically as plain strings: `date` cells are
-    // ISO-shaped local values (including `start/end` ranges), timestamps are
-    // ISO instants in UTC.
+      return { field, direction, kind: 'checkbox' }
     case 'date':
     case 'createdTime':
     case 'lastModifiedTime':
-      return String(va).localeCompare(String(vb))
+      return { field, direction, kind: 'iso' }
     case 'select': {
+      const choiceIndex = new Map<string, number>()
       const choices = field.options?.choices ?? []
-      const ia = choices.findIndex((c) => c.id === va)
-      const ib = choices.findIndex((c) => c.id === vb)
-      return ia - ib
+      for (let i = 0; i < choices.length; i++) choiceIndex.set(choices[i].id, i)
+      return { field, direction, kind: 'select', choiceIndex }
     }
     default:
-      return displayValue(field, va, tables).localeCompare(displayValue(field, vb, tables))
+      return { field, direction, kind: 'string' }
+  }
+}
+
+/** Extracts a record's sort key once (Schwartzian transform) so sorting N
+ *  records computes display values, relation labels, and choice indices O(N)
+ *  times instead of O(N log N) times. `null` denotes an empty cell, which
+ *  always sinks to the bottom regardless of sort direction. */
+function extractSortKey(
+  record: RecordRow,
+  prep: PreparedSort,
+  tables: Table[]
+): number | string | null {
+  const field = prep.field
+  const v = cellValue(field, record)
+  if (isEmptyValue(field, v)) return null
+  switch (prep.kind) {
+    case 'number':
+      return v as number
+    case 'checkbox':
+      return v === true ? 0 : 1
+    case 'select':
+      return prep.choiceIndex!.get(v as string) ?? -1
+    case 'iso':
+      return String(v)
+    case 'formula':
+      return typeof v === 'number' ? v : displayValue(field, v, tables)
+    case 'string':
+      return field.type === 'rollup' ? String(v) : displayValue(field, v, tables)
   }
 }
 
@@ -145,18 +206,77 @@ export function applySorts(
   fields: Field[],
   tables: Table[] = []
 ): RecordRow[] {
-  if (sorts.length === 0) return records
-  const byId = fieldMap(fields)
-  const valid = sorts.filter((s) => byId.has(s.fieldId))
-  if (valid.length === 0) return records
-  return [...records].sort((a, b) => {
-    for (const sort of valid) {
-      const field = byId.get(sort.fieldId)!
-      const cmp = compareValues(a, b, field, tables)
-      if (cmp !== 0) return sort.direction === 'asc' ? cmp : -cmp
+  if (sorts.length === 0 || records.length <= 1) return records
+  const byId = new Map<string, Field>()
+  for (let i = 0; i < fields.length; i++) byId.set(fields[i].id, fields[i])
+
+  const prepared: PreparedSort[] = []
+  for (let i = 0; i < sorts.length; i++) {
+    const field = byId.get(sorts[i].fieldId)
+    if (field) prepared.push(prepareSort(sorts[i], field))
+  }
+  if (prepared.length === 0) return records
+
+  const len = records.length
+  const indices = new Array<number>(len)
+  for (let i = 0; i < len; i++) indices[i] = i
+
+  if (prepared.length === 1) {
+    const p = prepared[0]
+    const keys = new Array<number | string | null>(len)
+    for (let i = 0; i < len; i++) keys[i] = extractSortKey(records[i], p, tables)
+    const dir = p.direction
+    const kind = p.kind
+    indices.sort((ia, ib) => {
+      const ka = keys[ia]
+      const kb = keys[ib]
+      if (ka === null) return kb === null ? 0 : 1
+      if (kb === null) return -1
+      let cmp: number
+      if (typeof ka === 'number' && typeof kb === 'number') {
+        cmp = ka - kb
+      } else if (kind === 'iso') {
+        cmp = ka < kb ? -1 : ka > kb ? 1 : 0
+      } else {
+        cmp = textCollator.compare(String(ka), String(kb))
+      }
+      return cmp * dir
+    })
+  } else {
+    const sortCount = prepared.length
+    const keyColumns = new Array<(number | string | null)[]>(sortCount)
+    for (let s = 0; s < sortCount; s++) {
+      const p = prepared[s]
+      const col = new Array<number | string | null>(len)
+      for (let i = 0; i < len; i++) col[i] = extractSortKey(records[i], p, tables)
+      keyColumns[s] = col
     }
-    return 0
-  })
+    indices.sort((ia, ib) => {
+      for (let s = 0; s < sortCount; s++) {
+        const col = keyColumns[s]
+        const ka = col[ia]
+        const kb = col[ib]
+        if (ka === null && kb === null) continue
+        if (ka === null) return 1
+        if (kb === null) return -1
+        const p = prepared[s]
+        let cmp: number
+        if (typeof ka === 'number' && typeof kb === 'number') {
+          cmp = ka - kb
+        } else if (p.kind === 'iso') {
+          cmp = ka < kb ? -1 : ka > kb ? 1 : 0
+        } else {
+          cmp = textCollator.compare(String(ka), String(kb))
+        }
+        if (cmp !== 0) return cmp * p.direction
+      }
+      return 0
+    })
+  }
+
+  const out = new Array<RecordRow>(len)
+  for (let i = 0; i < len; i++) out[i] = records[indices[i]]
+  return out
 }
 
 export interface RecordGroup {
@@ -180,16 +300,20 @@ export function groupRecords(
 ): RecordGroup[] {
   if (field.type === 'select') {
     const choices = field.options?.choices ?? []
-    const groups: RecordGroup[] = choices.map((choice) => ({
-      key: choice.id,
-      label: choice.name,
-      choice,
-      records: []
-    }))
+    const groups: RecordGroup[] = new Array(choices.length)
+    const byKey = new Map<string, RecordGroup>()
+    for (let i = 0; i < choices.length; i++) {
+      const choice = choices[i]
+      const group: RecordGroup = { key: choice.id, label: choice.name, choice, records: [] }
+      groups[i] = group
+      byKey.set(choice.id, group)
+    }
     const uncategorized: RecordGroup = { key: UNCATEGORIZED, label: 'Uncategorized', records: [] }
-    for (const record of records) {
-      const choice = choiceById(field, cellValue(field, record))
-      if (choice) groups.find((g) => g.key === choice.id)!.records.push(record)
+    for (let i = 0; i < records.length; i++) {
+      const record = records[i]
+      const val = cellValue(field, record)
+      const group = typeof val === 'string' ? byKey.get(val) : undefined
+      if (group) group.records.push(record)
       else uncategorized.records.push(record)
     }
     return [...groups, uncategorized]
@@ -198,7 +322,8 @@ export function groupRecords(
   if (field.type === 'checkbox') {
     const checked: RecordGroup = { key: 'checked', label: 'Checked', records: [] }
     const unchecked: RecordGroup = { key: 'unchecked', label: 'Unchecked', records: [] }
-    for (const record of records) {
+    for (let i = 0; i < records.length; i++) {
+      const record = records[i]
       ;(cellValue(field, record) === true ? checked : unchecked).records.push(record)
     }
     return [checked, unchecked]
@@ -206,7 +331,8 @@ export function groupRecords(
 
   const buckets = new Map<string, RecordGroup>()
   const empty: RecordGroup = { key: UNCATEGORIZED, label: 'Empty', records: [] }
-  for (const record of records) {
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i]
     const text = displayValue(field, cellValue(field, record), tables)
     if (text === '') {
       empty.records.push(record)
@@ -219,6 +345,6 @@ export function groupRecords(
     }
     group.records.push(record)
   }
-  const sorted = [...buckets.values()].sort((a, b) => a.label.localeCompare(b.label))
+  const sorted = [...buckets.values()].sort((a, b) => textCollator.compare(a.label, b.label))
   return empty.records.length > 0 ? [...sorted, empty] : sorted
 }

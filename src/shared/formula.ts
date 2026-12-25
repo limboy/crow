@@ -1,6 +1,6 @@
 import { dateValueParts, fieldDateParts, isTimestampField, timestampParts } from './dateValues.ts'
 import { dayOf, localToday } from './relativeDates.ts'
-import type { Field, RecordRow, Table } from './types'
+import type { Field, RecordRow, SelectChoice, Table } from './types'
 
 /**
  * Safe, zero-dependency Airtable/Feishu-style formula parser and evaluator.
@@ -325,25 +325,34 @@ export interface ParsedFormula {
   ast?: Expr
   error?: string
   fields: string[]
+  /** True when the expression calls `NOW()`, whose output changes over time
+   *  even if the record's inputs stay identical. */
+  hasNow?: boolean
 }
 
 const parseCache = new Map<string, ParsedFormula>()
 
-function collectFields(expr: Expr, out: Set<string>): void {
+function inspectAst(expr: Expr, out: Set<string>): boolean {
   switch (expr.kind) {
     case 'field':
       out.add(expr.name)
-      break
+      return false
     case 'unary':
-      collectFields(expr.arg, out)
-      break
-    case 'binary':
-      collectFields(expr.left, out)
-      collectFields(expr.right, out)
-      break
-    case 'call':
-      expr.args.forEach((arg) => collectFields(arg, out))
-      break
+      return inspectAst(expr.arg, out)
+    case 'binary': {
+      const l = inspectAst(expr.left, out)
+      const r = inspectAst(expr.right, out)
+      return l || r
+    }
+    case 'call': {
+      let hasNow = expr.name === 'NOW'
+      for (const arg of expr.args) {
+        if (inspectAst(arg, out)) hasNow = true
+      }
+      return hasNow
+    }
+    default:
+      return false
   }
 }
 
@@ -352,25 +361,26 @@ export function parseFormula(expression: string): ParsedFormula {
   if (cached) return cached
   const trimmed = expression.trim()
   if (!trimmed) {
-    return { fields: [] }
+    return { fields: [], hasNow: false }
   }
   const { tokens, error } = tokenize(trimmed)
   if (error) {
-    const result: ParsedFormula = { error, fields: [] }
+    const result: ParsedFormula = { error, fields: [], hasNow: false }
     cacheParsed(expression, result)
     return result
   }
   try {
     const ast = new Parser(tokens).parse()
     const refs = new Set<string>()
-    collectFields(ast, refs)
-    const result: ParsedFormula = { ast, fields: [...refs] }
+    const hasNow = inspectAst(ast, refs)
+    const result: ParsedFormula = { ast, fields: [...refs], hasNow }
     cacheParsed(expression, result)
     return result
   } catch (err) {
     const result: ParsedFormula = {
       error: err instanceof Error ? err.message : 'Invalid formula',
-      fields: []
+      fields: [],
+      hasNow: false
     }
     cacheParsed(expression, result)
     return result
@@ -382,12 +392,34 @@ function cacheParsed(key: string, value: ParsedFormula): void {
   parseCache.set(key, value)
 }
 
+export interface FieldNameIndex {
+  exact: Map<string, Field>
+  lower: Map<string, Field>
+}
+
+const fieldNameIndexes = new WeakMap<Field[], FieldNameIndex>()
+
+/** O(1) lookup table for `{Field Name}` references within a table's fields. */
+export function fieldNameIndex(fields: Field[]): FieldNameIndex {
+  let idx = fieldNameIndexes.get(fields)
+  if (!idx) {
+    const exact = new Map<string, Field>()
+    const lower = new Map<string, Field>()
+    for (const f of fields) {
+      if (!exact.has(f.name)) exact.set(f.name, f)
+      const lc = f.name.toLowerCase()
+      if (!lower.has(lc)) lower.set(lc, f)
+    }
+    idx = { exact, lower }
+    fieldNameIndexes.set(fields, idx)
+  }
+  return idx
+}
+
 /** Resolves a `{Field Name}` reference against a table's fields. */
 export function resolveFormulaField(name: string, fields: Field[]): Field | undefined {
-  return (
-    fields.find((f) => f.name === name) ??
-    fields.find((f) => f.name.toLowerCase() === name.toLowerCase())
-  )
+  const idx = fieldNameIndex(fields)
+  return idx.exact.get(name) ?? idx.lower.get(name.toLowerCase())
 }
 
 export function validateFormula(
@@ -439,7 +471,11 @@ export function renameFormulaFieldRefs(
 
 // --- Evaluator --------------------------------------------------------------
 
-const tidy = (n: number): number => (Number.isFinite(n) ? Number(n.toPrecision(12)) : n)
+const tidy = (n: number): number => {
+  if (!Number.isFinite(n)) return n
+  if (Number.isInteger(n) && n > -1e12 && n < 1e12) return n
+  return Number(n.toPrecision(12))
+}
 
 /** `n` moved `factor` along, ready to be rounded there: 4.35 * 100 comes out a
  *  hair under 435, which rounding down would take for 434. */
@@ -946,6 +982,20 @@ function evalCall(name: string, argNodes: Expr[], ctx: EvalContext): FormulaValu
   }
 }
 
+const choiceNameMaps = new WeakMap<SelectChoice[], Map<string, string>>()
+
+function choiceNameMap(field: Field): Map<string, string> | undefined {
+  const choices = field.options?.choices
+  if (!choices || choices.length === 0) return undefined
+  let map = choiceNameMaps.get(choices)
+  if (!map || map.size !== choices.length) {
+    map = new Map<string, string>()
+    for (const c of choices) map.set(c.id, c.name)
+    choiceNameMaps.set(choices, map)
+  }
+  return map
+}
+
 /** Converts a field's raw or computed value into the primitive a formula reads. */
 export function fieldValueForFormula(
   field: Field,
@@ -970,14 +1020,17 @@ export function fieldValueForFormula(
     case 'checkbox':
       return raw === true
     case 'select': {
-      const choice = field.options?.choices.find((c) => c.id === raw)
-      return choice?.name
+      return typeof raw === 'string' ? choiceNameMap(field)?.get(raw) : undefined
     }
     case 'multiSelect': {
       if (!Array.isArray(raw)) return undefined
-      const names = raw
-        .map((id) => field.options?.choices.find((c) => c.id === id)?.name)
-        .filter((n): n is string => Boolean(n))
+      const map = choiceNameMap(field)
+      if (!map) return undefined
+      const names: string[] = []
+      for (let i = 0; i < raw.length; i++) {
+        const name = map.get(raw[i] as string)
+        if (name) names.push(name)
+      }
       return names.length > 0 ? names.join(', ') : undefined
     }
     case 'date': {
@@ -1005,18 +1058,21 @@ export function fieldValueForFormula(
   }
 }
 
+export function evaluateParsedFormula(parsed: ParsedFormula, ctx: EvalContext): FormulaValue {
+  if (parsed.error || !parsed.ast) return '#SYNTAX!'
+  try {
+    return evalNode(parsed.ast, ctx)
+  } catch (err) {
+    if (err instanceof EvalError) return err.code
+    return '#ERROR!'
+  }
+}
+
 export function evaluateFormula(
   expression: string | undefined,
   resolveField: (name: string) => FormulaValue,
   today: string = localToday()
 ): FormulaValue {
   if (!expression || !expression.trim()) return undefined
-  const parsed = parseFormula(expression)
-  if (parsed.error || !parsed.ast) return '#SYNTAX!'
-  try {
-    return evalNode(parsed.ast, { resolveField, today })
-  } catch (err) {
-    if (err instanceof EvalError) return err.code
-    return '#ERROR!'
-  }
+  return evaluateParsedFormula(parseFormula(expression), { resolveField, today })
 }

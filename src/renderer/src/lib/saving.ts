@@ -163,8 +163,7 @@ export function releaseDocument(id: string): void {
 }
 
 /** The document was changed on disk by someone else, e.g. the CLI. */
-export function reloadProjects(queryClient: QueryClient): void {
-  if (documents.size === 0) void queryClient.invalidateQueries()
+export function reloadProjects(_queryClient: QueryClient): void {
   for (const [id, state] of documents) {
     if (!state.synced) {
       void state.queryClient.invalidateQueries({ queryKey: projectKey(id) })

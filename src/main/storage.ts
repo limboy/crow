@@ -53,8 +53,18 @@ export function setMovedListener(listener: (id: string, dir: string) => void): v
   onMoved = listener
 }
 
-export function registerProjectDir(id: string, dir: string): void {
-  openProjects.set(id, { dir, identity: identityOf(dir), queue: Promise.resolve() })
+export function registerProjectDir(
+  id: string,
+  dir: string,
+  initial?: { project: Project; version?: string | null }
+): void {
+  openProjects.set(id, {
+    dir,
+    identity: identityOf(dir),
+    base: initial?.project,
+    version: initial?.version ?? undefined,
+    queue: Promise.resolve()
+  })
 }
 
 /** Points an open document at a copy of itself (Save As). What the window was
@@ -144,12 +154,12 @@ export async function readProjectAt(dir: string): Promise<Project> {
   if (!parsed || typeof parsed.name !== 'string' || (!hasTables && !hasLegacyTable)) {
     throw new Error(`Its ${DATA_FILE} isn't a Crow project.`)
   }
-  return migrateProject(parsed)
+  return migrateProject(parsed, { inPlace: true })
 }
 
 /** Writes a project into a document nobody else is using. */
-export async function writeProjectAt(dir: string, project: Project): Promise<void> {
-  await replaceData(dir, project)
+export async function writeProjectAt(dir: string, project: Project): Promise<string | null> {
+  return replaceData(dir, project)
 }
 
 /** A folder to build a document in before it takes `path`'s place. */
@@ -190,6 +200,9 @@ export async function getProject(id: string): Promise<Project> {
     // Read before the contents: if the file is replaced in between, the next
     // save sees a version it doesn't know and merges, which is harmless.
     const version = await dataVersion(join(dir, DATA_FILE))
+    if (open.base && open.version !== undefined && version === open.version) {
+      return open.base
+    }
     const project = await readProjectAt(dir)
     open.base = project
     open.version = version ?? undefined

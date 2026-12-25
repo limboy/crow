@@ -75,9 +75,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
   // at once, and each has to let go of whichever document the one before it
   // left behind — not the one that was open when it was asked for.
   const currentDocumentId = useRef(activeDocumentId)
+  // Queries of closed documents waiting to be removed from TanStack Query's
+  // cache once React has unmounted their ProjectPage observer. Removing a
+  // query while its useProject(id) observer is still mounted causes TanStack
+  // Query to immediately refetch `projects:get` for the already-closed id.
+  const pendingRemovalsRef = useRef<Set<string>>(new Set())
   useEffect(() => {
     currentDocumentId.current = activeDocumentId
-  }, [activeDocumentId])
+    if (pendingRemovalsRef.current.size === 0) return
+    for (const id of [...pendingRemovalsRef.current]) {
+      if (id === activeDocumentId) continue
+      pendingRemovalsRef.current.delete(id)
+      queryClient.removeQueries({ queryKey: ['project', id] })
+    }
+  }, [activeDocumentId, queryClient])
 
   const [standalone, setStandalone] = useState<boolean>(
     () => new URLSearchParams(location.search).get('standalone') === '1'
@@ -156,10 +167,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
       if (result.status === 'switched') {
         const previousId = currentDocumentId.current
         currentDocumentId.current = result.id
+        if (pendingRemovalsRef.current.delete(result.id)) {
+          void queryClient.invalidateQueries({ queryKey: ['project', result.id] })
+        }
         if (previousId && previousId !== result.id) {
           releaseDocument(previousId)
           clearHistory(previousId)
-          queryClient.removeQueries({ queryKey: ['project', previousId] })
+          pendingRemovalsRef.current.add(previousId)
         }
         setActiveDocumentPath(result.path)
         navigate(`/project/${result.id}`, { replace: true })
@@ -252,14 +266,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
           }
           releaseDocument(result.closedCurrentId)
           clearHistory(result.closedCurrentId)
-          queryClient.removeQueries({ queryKey: ['project', result.closedCurrentId] })
+          pendingRemovalsRef.current.add(result.closedCurrentId)
           setActiveDocumentPath(null)
           navigate('/', { replace: true })
         }
       }
       return result
     },
-    [navigate, queryClient]
+    [navigate]
   )
 
   const isInWorkspace = useCallback(

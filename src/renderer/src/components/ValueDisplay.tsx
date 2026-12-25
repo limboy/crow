@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { Check, Paperclip, Play, Video } from 'lucide-react'
 import { isFormulaError } from '@shared/formula'
 import type { Field } from '@shared/types'
@@ -22,7 +23,7 @@ import { RatingStars } from './RatingStars'
 import { RelationBadges } from './RelationBadges'
 
 /** Read-only rendering of a record value, shared by table cells and cards. */
-export function ValueDisplay({
+export const ValueDisplay = memo(function ValueDisplay({
   field,
   value,
   className,
@@ -109,6 +110,8 @@ export function ValueDisplay({
         <img
           src={String(value)}
           alt=""
+          loading="lazy"
+          decoding="async"
           className={cn(
             'rounded-sm border',
             lineClamp > 1
@@ -141,6 +144,8 @@ export function ValueDisplay({
               <img
                 src={video.poster}
                 alt=""
+                loading="lazy"
+                decoding="async"
                 className={cn(
                   'rounded-sm border',
                   lineClamp > 1
@@ -246,7 +251,7 @@ export function ValueDisplay({
     default:
       return <span className={cn(wrapClass, className)}>{displayValue(field, value)}</span>
   }
-}
+})
 
 /** On its own because it reads the project's tables, which are new after every
  *  edit: only cells that show links should have to render again for that. */

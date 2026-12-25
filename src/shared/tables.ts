@@ -53,12 +53,31 @@ function relationFieldChanged(before: Table, after: Table, fieldId: string): boo
   ) {
     return true
   }
-  if (before.records.length !== after.records.length) return true
-  const previousRecords = new Map(before.records.map((record) => [record.id, record]))
-  return after.records.some((record) => {
-    const old = previousRecords.get(record.id)
-    return !old || !sameIds(relationIds(old.values[fieldId]), relationIds(record.values[fieldId]))
-  })
+  if (before.records === after.records) return false
+  const len = after.records.length
+  if (before.records.length !== len) return true
+  let previousRecords: Map<string, RecordRow> | null = null
+  for (let i = 0; i < len; i++) {
+    const record = after.records[i]
+    const samePos = before.records[i]
+    if (samePos === record) continue
+    let old: RecordRow | undefined
+    if (samePos.id === record.id) {
+      old = samePos
+    } else {
+      if (!previousRecords) {
+        previousRecords = new Map<string, RecordRow>()
+        for (let j = 0; j < len; j++) previousRecords.set(before.records[j].id, before.records[j])
+      }
+      old = previousRecords.get(record.id)
+    }
+    if (!old) return true
+    const oldVal = old.values[fieldId]
+    const nextVal = record.values[fieldId]
+    if (oldVal === nextVal) continue
+    if (!sameIds(relationIds(oldVal), relationIds(nextVal))) return true
+  }
+  return false
 }
 
 /** Makes one side authoritative, then derives the paired field from it. */
@@ -94,22 +113,34 @@ function syncRelationPair(
   // source is disconnected. That keeps both stored fields truthful instead
   // of silently showing two sources on one side and one on the other.
   if (!inverse.relation.multiple) {
-    for (const targetRecord of target.records) {
-      const candidates = source.records
-        .filter((record) => links.get(record.id)?.includes(targetRecord.id))
-        .map((record) => record.id)
+    const candidatesByTarget = new Map<string, string[]>()
+    for (let i = 0; i < source.records.length; i++) {
+      const recordId = source.records[i].id
+      const targets = links.get(recordId)
+      if (!targets) continue
+      for (let j = 0; j < targets.length; j++) {
+        const targetId = targets[j]
+        const list = candidatesByTarget.get(targetId)
+        if (list) list.push(recordId)
+        else candidatesByTarget.set(targetId, [recordId])
+      }
+    }
+    for (const [targetId, candidates] of candidatesByTarget) {
       if (candidates.length <= 1) continue
-      const newlyLinked = candidates.filter(
-        (recordId) => !(oldLinks.get(recordId) ?? []).includes(targetRecord.id)
-      )
-      const winner = newlyLinked.at(-1) ?? candidates[0]
-      candidates.forEach((recordId) => {
-        if (recordId === winner) return
+      let winner = candidates[0]
+      for (let i = 0; i < candidates.length; i++) {
+        const recordId = candidates[i]
+        const prev = oldLinks.get(recordId)
+        if (!prev || !prev.includes(targetId)) winner = recordId
+      }
+      for (let i = 0; i < candidates.length; i++) {
+        const recordId = candidates[i]
+        if (recordId === winner) continue
         links.set(
           recordId,
-          (links.get(recordId) ?? []).filter((targetId) => targetId !== targetRecord.id)
+          (links.get(recordId) ?? []).filter((id) => id !== targetId)
         )
-      })
+      }
     }
   }
 
@@ -228,7 +259,11 @@ export function reconcileTableRelations(project: Project, before: Table, tableId
       target = { ...target, fields: [...target.fields, inverse] }
       project = replaceTable(project, target)
       if (target.id === current.id) current = target
-    } else if (inverse.type === 'relation' && inverse.relation) {
+    } else if (
+      inverse.type === 'relation' &&
+      inverse.relation &&
+      (inverse.relation.tableId !== current.id || inverse.relation.inverseFieldId !== field.id)
+    ) {
       const patched = {
         ...inverse,
         relation: { ...inverse.relation, tableId: current.id, inverseFieldId: field.id }

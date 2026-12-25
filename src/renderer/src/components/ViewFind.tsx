@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react'
 import type { Field, RecordRow, Table } from '@shared/types'
 import { Button } from '@/components/ui/button'
@@ -44,14 +44,24 @@ function matchingCells(
   query: string,
   tables: Table[]
 ): FindCellMatch[] {
-  const needle = query.trim().toLocaleLowerCase()
+  const needle = query.trim().toLowerCase()
   if (!needle) return []
 
   const matches: FindCellMatch[] = []
-  for (const record of records) {
-    for (const field of fields) {
-      const text = displayValue(field, cellValue(field, record), tables).toLocaleLowerCase()
-      if (text.includes(needle)) {
+  const fieldLen = fields.length
+  for (let r = 0; r < records.length; r++) {
+    const record = records[r]
+    for (let f = 0; f < fieldLen; f++) {
+      const field = fields[f]
+      const raw = cellValue(field, record)
+      if (raw === null || raw === undefined) continue
+      const text =
+        field.type === 'text' || field.type === 'url'
+          ? typeof raw === 'string'
+            ? raw
+            : ''
+          : displayValue(field, raw, tables)
+      if (text !== '' && text.toLowerCase().includes(needle)) {
         matches.push({
           key: findCellKey(record.id, field.id),
           recordId: record.id,
@@ -71,9 +81,11 @@ export function useViewFind(
   const [open, setOpen] = useState(false)
   const [query, setQueryValue] = useState('')
   const [cursor, setCursor] = useState(0)
+  // Keep typing responsive on large tables while matches compute in the background.
+  const deferredQuery = useDeferredValue(query)
   const matches = useMemo(
-    () => matchingCells(records, fields, query, tables),
-    [records, fields, query, tables]
+    () => matchingCells(records, fields, deferredQuery, tables),
+    [records, fields, deferredQuery, tables]
   )
   const currentIndex = matches.length === 0 ? -1 : Math.min(cursor, matches.length - 1)
   const matchIndexByKey = useMemo(
@@ -143,18 +155,21 @@ export function useViewFind(
     return () => cancelAnimationFrame(frame)
   }, [currentIndex, matches])
 
-  return {
-    open,
-    query,
-    matches,
-    currentIndex,
-    matchIndexByKey,
-    openFind,
-    closeFind,
-    setQuery,
-    previous,
-    next
-  }
+  return useMemo(
+    () => ({
+      open,
+      query,
+      matches,
+      currentIndex,
+      matchIndexByKey,
+      openFind,
+      closeFind,
+      setQuery,
+      previous,
+      next
+    }),
+    [open, query, matches, currentIndex, matchIndexByKey, openFind, closeFind, setQuery, previous, next]
+  )
 }
 
 export function getFindCellState(
