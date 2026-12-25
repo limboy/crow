@@ -6,6 +6,8 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 
 ## Unreleased
 
+## 4.1.0 - 2026-12-25
+
 - Updates open in a window of their own, with what's new in each version, how far the download has got, and the choice to install, wait or skip the version.
 - When an update is ready, an icon at the top of the sidebar says so.
 
