@@ -3,7 +3,6 @@ import {
   AlertCircle,
   ChevronDown,
   ChevronRight,
-  FilePlus,
   FileText,
   Folder,
   FolderOpen,
@@ -78,7 +77,6 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
     createDocumentInFolder,
     handleDroppedPaths,
     pickFolder,
-    pickDocument,
     removeItem,
     renameItem,
     trashDocument
@@ -334,9 +332,9 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
                 <FolderPlus />
                 Add Folder…
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void pickDocument()}>
-                <FilePlus />
-                Add Document…
+              <DropdownMenuItem onClick={() => void window.api.openDocument()}>
+                <FolderOpen />
+                Open Document…
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={() => void window.api.newDocument()}>
