@@ -977,7 +977,7 @@ function TimedEventButton({
     <button
       type="button"
       className={cn(
-        'absolute overflow-hidden rounded-md border bg-secondary px-1.5 py-1 text-left text-secondary-foreground shadow-xs hover:bg-secondary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'absolute overflow-hidden rounded-md border bg-secondary px-1.5 py-1 text-left text-secondary-foreground shadow-xs hover:bg-secondary/80 focus-visible:outline-none',
         item.accentColor && CARD_ACCENT_CLASSES[item.accentColor]
       )}
       style={{
@@ -1045,7 +1045,7 @@ function CalendarEventButton({
         role="button"
         tabIndex={0}
         className={cn(
-          'shrink-0 overflow-hidden rounded-md border bg-card text-left shadow-xs outline-none transition-shadow hover:shadow-sm focus-visible:ring-2 focus-visible:ring-ring',
+          'shrink-0 overflow-hidden rounded-md border bg-card text-left shadow-xs outline-none transition-shadow hover:shadow-sm',
           accentColor && CARD_ACCENT_CLASSES[accentColor]
         )}
         onClick={() => onOpenRecord(record.id)}
@@ -1104,7 +1104,7 @@ function CalendarEventButton({
       variant="secondary"
       size="xs"
       className={cn(
-        'w-full shrink-0 justify-start',
+        'w-full shrink-0 justify-start focus-visible:border-transparent focus-visible:ring-0',
         accentColor && CARD_ACCENT_CLASSES[accentColor]
       )}
       onClick={() => onOpenRecord(record.id)}
@@ -1136,7 +1136,11 @@ function MoreEventsPopover({
     <Popover>
       <PopoverTrigger
         render={
-          <Button variant="ghost" size="xs" className="w-full shrink-0 justify-start" />
+          <Button
+            variant="ghost"
+            size="xs"
+            className="w-full shrink-0 justify-start focus-visible:border-transparent focus-visible:ring-0"
+          />
         }
       >
         +{hiddenCount} more
