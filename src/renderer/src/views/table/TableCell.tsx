@@ -150,9 +150,9 @@ export function TableCell({
       {onOpenRecord && !editing && (
         <button
           type="button"
-          title="Open record (Space)"
+          title="Open record"
           aria-label="Open record"
-          // Space does this from the grid, so it needn't be a tab stop per row.
+          // Kept out of the tab order so navigation stays cell by cell.
           tabIndex={-1}
           className="absolute top-1 right-1 hidden size-6 items-center justify-center rounded-md border bg-background text-muted-foreground shadow-xs group-hover/row:flex hover:text-foreground"
           onClick={onOpenRecord}

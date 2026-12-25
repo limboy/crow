@@ -31,6 +31,7 @@ import { confirmDeleteRecords } from '@/lib/confirm'
 import { changeField } from '@/lib/convert'
 import {
   canNameRecords,
+  cellValue,
   fieldTypeInfo,
   isComputedField,
   isEmptyValue,
@@ -46,6 +47,7 @@ import { rowHeightInfo } from '@/lib/rowHeight'
 import { updateRowSelection } from '@/lib/rowSelection'
 import { useGridClipboard } from '@/lib/useGridClipboard'
 import { cn } from '@/lib/utils'
+import { CellPreviewDialog } from './table/CellPreviewDialog'
 import { ColumnHeader } from './table/ColumnHeader'
 import { TableCell, type CellMove } from './table/TableCell'
 
@@ -157,6 +159,7 @@ export function TableView({
   const [deleteFieldTarget, setDeleteFieldTarget] = useState<Field | null>(null)
   const [selectedCell, setSelectedCell] = useState<CellAddress | null>(null)
   const [editingCell, setEditingCell] = useState<EditingCell | null>(null)
+  const [previewCell, setPreviewCell] = useState<CellAddress | null>(null)
   const [liveWidth, setLiveWidth] = useState<{ fieldId: string; width: number } | null>(null)
   const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(new Set())
   /** The last row toggled without Shift; range selection extends from here. */
@@ -189,7 +192,12 @@ export function TableView({
       const target = e.target
       if (!(target instanceof Node)) return
       if (tableRef.current?.contains(target)) return
-      if (target instanceof Element && target.closest('[data-slot="popover-content"]')) return
+      if (
+        target instanceof Element &&
+        target.closest('[data-slot="popover-content"], [data-slot="dialog-content"], [data-slot="dialog-overlay"]')
+      ) {
+        return
+      }
       setSelectedCell(null)
     }
     document.addEventListener('mousedown', onPointerDown)
@@ -397,6 +405,7 @@ export function TableView({
     if (
       !selectedCell ||
       editingCell ||
+      previewCell ||
       event.nativeEvent.isComposing ||
       event.metaKey ||
       event.ctrlKey ||
@@ -452,8 +461,11 @@ export function TableView({
     }
 
     if (event.key === ' ' && field.type !== 'checkbox') {
+      const control = event.target.closest('[data-grid-cell-control]')
+      const interactive = event.target.closest('a, button, [role="button"]')
+      if (interactive && interactive !== control) return
       event.preventDefault()
-      onOpenRecord(record.id)
+      setPreviewCell({ ...selectedCell })
       return
     }
 
@@ -490,14 +502,30 @@ export function TableView({
   // A filter, hidden-field change, or remote deletion can remove the active
   // cell. Do not leave keyboard navigation pointing at an invisible address.
   useEffect(() => {
-    if (!selectedCell) return
-    const recordIsVisible = displayedRecords.some((record) => record.id === selectedCell.recordId)
-    const fieldIsVisible = visibleFields.some((field) => field.id === selectedCell.fieldId)
-    if (!recordIsVisible || !fieldIsVisible) {
-      setSelectedCell(null)
-      setEditingCell(null)
+    if (selectedCell) {
+      const recordIsVisible = displayedRecords.some((record) => record.id === selectedCell.recordId)
+      const fieldIsVisible = visibleFields.some((field) => field.id === selectedCell.fieldId)
+      if (!recordIsVisible || !fieldIsVisible) {
+        setSelectedCell(null)
+        setEditingCell(null)
+      }
     }
-  }, [displayedRecords, selectedCell, visibleFields])
+    if (previewCell) {
+      const recordIsVisible = displayedRecords.some((record) => record.id === previewCell.recordId)
+      const fieldIsVisible = visibleFields.some((field) => field.id === previewCell.fieldId)
+      if (!recordIsVisible || !fieldIsVisible) {
+        setPreviewCell(null)
+      }
+    }
+  }, [displayedRecords, previewCell, selectedCell, visibleFields])
+
+  const previewRecord = previewCell
+    ? displayedRecords.find((candidate) => candidate.id === previewCell.recordId) ?? null
+    : null
+  const previewField =
+    previewCell && previewRecord
+      ? visibleFields.find((candidate) => candidate.id === previewCell.fieldId) ?? null
+      : null
 
   // Counted over the rows on screen, which leaves out the ones in collapsed
   // groups as well as the ones a filter hides.
@@ -1058,6 +1086,12 @@ export function TableView({
           patchConfig({ summaries: { ...config.summaries, [fieldId]: key } })
         }
         scrollRef={summaryBarRef}
+      />
+
+      <CellPreviewDialog
+        field={previewField}
+        value={previewField && previewRecord ? cellValue(previewField, previewRecord) : undefined}
+        onClose={() => setPreviewCell(null)}
       />
 
       <FieldDialog
