@@ -165,7 +165,7 @@ export function ColumnHeader({
             }
           }}
           render={
-            <button className="flex h-full w-full items-center gap-1.5 px-2 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+            <button className="flex h-full w-full items-center gap-1.5 px-2 text-[13px] font-medium text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground">
               <info.icon className="size-3.5 shrink-0" />
               <span className="truncate">{field.name}</span>
               {sort && <SortIcon className="size-3 shrink-0 text-foreground" />}

@@ -1205,7 +1205,7 @@ export function TableView({
                   data columns above never get stretched or squeezed to compensate. */}
               <th className="h-8 border-b p-0 text-left">
                 <button
-                  className="flex h-full w-11 items-center justify-center text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  className="flex h-full w-11 items-center justify-center text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground"
                   onClick={() => setFieldDialog({})}
                   title="Add field"
                 >
