@@ -6,6 +6,8 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 
 ## Unreleased
 
+## 4.3.1 - 2026-12-27
+
 - Fixed a number on a dashboard, such as an average, counting records that have no value in the field it measures.
 - Rating stars line up with the other fields in medium and taller table rows.
 
