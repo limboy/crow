@@ -1,77 +1,54 @@
 # Crow
 
-![](screenshot.webp)
+**A local-first, Airtable-style database for your Mac, where every database is a file you own.**
 
-A lite Airtable-style desktop app built with Electron. It works like a document-based database app: each `.crow` file is one database, holding one or more tables with their own fields, records, and views. Open a file, edit it, and it's saved back to that file.
+![A Crow document with text, images and audio in a table](screenshot.webp)
 
-- **Table view** — show/hide fields, filter rules, multi-sort, group by field, inline cell editing, editing many rows at once
-- **Kanban view** — group by any single-select field, drag cards between columns
-- **Gallery view** — pick any image field as the card cover
-- **Calendar view** — lay records out by a date field, by month, week or day
-- **Dashboard view** — compose charts from the table's own records: counts, sums and averages as numbers, bars, columns, lines or donuts
-- **Field types** — text, number, single select, multi select, date, checkbox, URL, rating (1–5 stars), image (local file or URL), audio, video, attachment (any files, opened with the OS default app), link to records, lookup and rollup, created and last modified time
-- **Linked records** — a `relation` field points a table's rows at rows in another table of the same project (Articles → Comments), single or multiple links per cell. Open a linked record from wherever it's shown, and go back the way you came
-- **Lookups and rollups** — show a field of the linked records, or count, add up, average or find the smallest or largest of them
-- **Filters that keep up** — dates can be compared with today, tomorrow or yesterday, or fall in this week, next month, the last 30 days
-- **Search** — ⌘K finds tables, views and records across the whole document
-- **Multiple tables** — switch between a document's tables from the header; each keeps its own schema and views
-- **Self-contained files** — a `.crow` file carries its tables, records, views, and every image, audio clip, video and attachment, so it can be copied, backed up, or shared like any other file
+Use Crow for the things that outgrow a spreadsheet but don't need a server: a reading list, a vocabulary deck, a job search, a small CRM, a content calendar. Give each column a real type, link tables together, and look at the same records as a table, a board, a gallery, a calendar or a dashboard.
 
-## Download
+**[Download for macOS](https://github.com/limboy/crow/releases/latest)** (Apple Silicon)
 
-Download the latest macOS (Apple Silicon) build from the [Releases page](https://github.com/limboy/crow/releases/latest).
+## Why Crow
 
-## Stack
+- **Your data stays with you.** There's no account and no server. A database is a `.crow` document on your disk, and it works offline.
+- **One document holds everything.** Tables, views, images, audio, video and attachments travel together, so you can copy, back up or share a database like any other file.
+- **You're never locked in.** Inside a `.crow` document is plain JSON next to your original media files, in a [documented format](docs/crow-format.md). Tables also import from and export to CSV.
+- **Scripts and AI agents can use it too.** The `crow` command reads and edits the same documents, and changes show up live in the app.
 
-Electron (electron-vite) · React · TypeScript · Vite · Tailwind CSS v4 · shadcn/ui · TanStack Query · dnd-kit
+Crow is built for one person on one Mac. If you need real-time collaboration, a web app or a phone app, a hosted tool like Airtable will suit you better.
+
+## What you can do
+
+- **See records your way**: table, kanban, gallery, calendar and dashboard views, each with its own filters. Dashboards turn records into numbers, bar, column, line and donut charts.
+- **Store more than text**: numbers, selects, dates, checkboxes, ratings, URLs, images, audio, video and file attachments.
+- **Connect tables**: link records across tables, then use lookups, rollups and formulas to work things out from them.
+- **Narrow things down**: filter, sort and group, with date filters such as "this week" or "last 30 days" that stay current.
+- **Move quickly**: search the whole document with ⌘K, edit many records at once, and undo mistakes with ⌘Z.
+
+Every edit is saved as you make it.
+
+## For scripts and AI agents
+
+Choose **Crow → Install 'crow' Command in PATH** in the app, then:
+
+```bash
+crow create-project books.crow --fields '[{"name":"Title","type":"text"},{"name":"Status","type":"select","choices":["To read","Reading","Done"]}]'
+crow add-record books.crow '{"Title":"Dune","Status":"Reading"}'
+crow list-records books.crow --where '{"Status":"Reading"}'
+```
+
+Results come back as JSON. To let an AI agent manage your documents, tell it to run `crow help`, which covers every command. See the [CLI guide](cli/README.md) for more.
 
 ## Development
 
+Crow is built with Electron, React and TypeScript. You'll need Node 22.18 or later.
+
 ```bash
 npm install
-npm run dev
+npm run dev        # run the app
+npm run typecheck  # check types
+npm test           # run the tests
+npm run build      # build the app and the CLI
 ```
 
-## Build
-
-```bash
-npm run build
-```
-
-## Test
-
-```bash
-npm run typecheck
-npm test
-```
-
-Both run on every push to `main` and every pull request, and again before a release is built.
-
-## Agent CLI
-
-`cli/crow.mjs` is a CLI with nothing to install that lets scripts and AI agents read and write `.crow` documents — see [cli/README.md](cli/README.md). If a document is open in the app while the CLI edits it, the app picks up the change live. Run `node cli/crow.mjs help` for the full agent-oriented reference, or `npm link` to get a global `crow` command.
-
-## Documents
-
-**File → New…** asks where to create a `.crow` document and opens it;
-**Open…** (or double-clicking one) opens an existing one. Each document gets
-its own window, and every edit is written straight into the document — there's
-nothing to save. **Save As…** copies it somewhere new and carries on there.
-Rename or move a document while it's open and its window follows it.
-
-A `.crow` document is a folder — shown by macOS as a single file — holding a
-plain-JSON `data.json` plus every image, audio clip, video and attachment it
-uses, each stored as itself (right-click → **Show Package Contents** to look
-inside). Copy, back up, sync or share it like any other file. Scripts and
-agents can generate one directly: [docs/crow-format.md](docs/crow-format.md)
-documents the whole format, with a minimal example and a Node generator.
-
-Single-file `.crow` exports from earlier versions still open: Crow converts
-them to the folder format in place and keeps the original as `<name>.crow.zip`.
-
-### Upgrading from 2.x
-
-Earlier versions kept every project in one app-managed data folder. On first
-launch the welcome window offers **Export as .crow Files…**, which copies each
-of those projects into a folder you pick as a `.crow` document, then renames
-the old data folder to `projects-exported` (it isn't deleted).
+See the [changelog](CHANGELOG.md) for what's new in each version.
