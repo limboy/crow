@@ -2,7 +2,7 @@
 
 **A local-first, Airtable-style database for your Mac, where every database is a file you own.**
 
-![A Crow document with text, images and audio in a table](screenshot.webp)
+![An art journal in Crow: a table of paintings with images, linked artists, statuses and ratings](screenshot.webp)
 
 Use Crow for the things that outgrow a spreadsheet but don't need a server: a reading list, a vocabulary deck, a job search, a small CRM, a content calendar. Give each column a real type, link tables together, and look at the same records as a table, a board, a gallery, a calendar or a dashboard.
 
@@ -18,6 +18,13 @@ Use Crow for the things that outgrow a spreadsheet but don't need a server: a re
 Crow is built for one person on one Mac. If you need real-time collaboration, a web app or a phone app, a hosted tool like Airtable will suit you better.
 
 ## What you can do
+
+The same records, four more ways:
+
+| | |
+| :---: | :---: |
+| ![Gallery view with paintings as cards](docs/screenshots/gallery.webp)<br>**Gallery** | ![Kanban board with paintings grouped by status](docs/screenshots/kanban.webp)<br>**Kanban** |
+| ![Month calendar with museum visits](docs/screenshots/calendar.webp)<br>**Calendar** | ![Dashboard with donut, bar and column charts](docs/screenshots/dashboard.webp)<br>**Dashboard** |
 
 - **See records your way**: table, kanban, gallery, calendar and dashboard views, each with its own filters. Dashboards turn records into numbers, bar, column, line and donut charts.
 - **Store more than text**: numbers, selects, dates, checkboxes, ratings, URLs, images, audio, video and file attachments.

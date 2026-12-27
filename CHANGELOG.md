@@ -6,6 +6,9 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 
 ## Unreleased
 
+- Fixed a number on a dashboard, such as an average, counting records that have no value in the field it measures.
+- Rating stars line up with the other fields in medium and taller table rows.
+
 ## 4.3.0 - 2026-12-25
 
 - Move workspace documents to Trash directly from the sidebar.

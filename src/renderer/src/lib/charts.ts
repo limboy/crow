@@ -525,11 +525,22 @@ export function chartData(
     }
   }
 
-  const recordIds = records.map((record) => record.id)
   const total = aggregateRecords(records, spec.aggregate, valueField)
   if (spec.type === 'metric' || !groupField) {
-    return { ...EMPTY_DATA, total, recordCount: records.length, recordIds }
+    // A record with nothing in the measured field had no part in the figure,
+    // so it's neither counted under it nor listed behind it.
+    const measured =
+      spec.aggregate === 'count' || !valueField
+        ? records
+        : records.filter((record) => numberValues(valueField, [record]).length > 0)
+    return {
+      ...EMPTY_DATA,
+      total,
+      recordCount: measured.length,
+      recordIds: measured.map((record) => record.id)
+    }
   }
+  const recordIds = records.map((record) => record.id)
 
   const limit = effectiveLimit(spec)
   let plotted: (RawBucket & { value: number | undefined; count: number })[] = []

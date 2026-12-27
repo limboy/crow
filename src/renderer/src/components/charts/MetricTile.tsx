@@ -1,6 +1,6 @@
 /**
- * The stat tile a `metric` chart renders: one aggregate over every record the
- * view shows. A single number is a worse bar chart, so this is a figure rather
+ * The stat tile a `metric` chart renders: one aggregate over the records the
+ * view shows that have a value to measure. A single number is a worse bar chart, so this is a figure rather
  * than a plot — label above, value below, and the records it was taken over
  * underneath.
  *

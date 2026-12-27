@@ -50,6 +50,19 @@ test('chart any/all rules narrow the dashboard slice without affecting siblings'
   assert.equal(records.length, 3)
 })
 
+test('a metric counts and lists only the records it measured', () => {
+  const rows = [...records, record('blank', undefined, '2026-03-03')]
+  const average = chartData({ ...spec, aggregate: 'average' }, fields, rows)
+  assert.equal(average.total, 20)
+  assert.equal(average.recordCount, 3)
+  assert.deepEqual(average.recordIds, ['one', 'two', 'three'])
+
+  const count = chartData({ ...spec, aggregate: 'count', valueFieldId: undefined }, fields, rows)
+  assert.equal(count.total, 4)
+  assert.equal(count.recordCount, 4)
+  assert.deepEqual(count.recordIds, ['one', 'two', 'three', 'blank'])
+})
+
 test('date drill-down includes only the filtered rows and preserves empty buckets', () => {
   const data = chartData(
     {

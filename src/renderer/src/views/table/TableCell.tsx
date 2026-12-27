@@ -261,10 +261,20 @@ function CellContent(props: CellContentProps): React.JSX.Element {
         data-grid-cell-control
         role="button"
         tabIndex={selected ? 0 : -1}
-        className={cn('flex h-full items-center px-2', selected && 'ring-2 ring-inset ring-ring')}
+        className={cn(
+          'flex h-full px-2',
+          wrap ? 'items-start pt-1.5' : 'items-center',
+          selected && 'ring-2 ring-inset ring-ring'
+        )}
         onClick={onSelect}
       >
-        <RatingStars value={typeof value === 'number' ? value : 0} onChange={onChange} />
+        {/* As tall as a line of text, so the stars sit level with the first
+            line of the cells beside them. */}
+        <RatingStars
+          value={typeof value === 'number' ? value : 0}
+          onChange={onChange}
+          className="h-5"
+        />
       </div>
     )
   }
