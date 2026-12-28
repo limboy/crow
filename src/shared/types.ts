@@ -200,7 +200,9 @@ export interface SortRule {
 }
 
 export type RowHeight = 'short' | 'medium' | 'tall' | 'extraTall'
-export type AudioRepeatMode = 'off' | 'one' | 'all'
+/** `group` and `groupOnce` stay within the playing clip's group, or the whole
+ *  column when the view isn't grouped; `groupOnce` stops at the end of it. */
+export type AudioRepeatMode = 'off' | 'one' | 'groupOnce' | 'group' | 'all'
 export type AudioShuffleMode = 'off' | 'on'
 export interface AudioPlaybackConfig {
   autoPlayNext: boolean

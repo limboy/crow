@@ -95,6 +95,12 @@ type VirtualRow = { top: number; height: number } & (
   | { kind: 'record'; record: RecordRow; number: number }
 )
 
+/** An audio column's clips in display order, and where each record's sits. */
+interface AudioPlaylist {
+  ids: string[]
+  placeById: Map<string, Pick<AudioPlayback, 'order' | 'groupRange'>>
+}
+
 interface RowLayout {
   items: VirtualRow[]
   /** Every row's height added up: what the spacer rows have to add back. */
@@ -383,16 +389,27 @@ export function TableView({
   // One playlist per audio column, over the cells that actually hold a clip.
   // Positions rather than players, since only the rows in the window exist.
   const audioPlaylists = useMemo(() => {
-    const byField = new Map<string, { ids: string[]; orderById: Map<string, number> }>()
+    const sections = groups
+      ? groups.filter((group) => !collapsedGroups.has(group.key)).map((group) => group.records)
+      : [derived]
+    const byField = new Map<string, AudioPlaylist>()
     for (const field of visibleFields) {
       if (field.type !== 'audio') continue
-      const ids = displayedRecords
-        .filter((record) => !isEmptyValue(field, record.values[field.id]))
-        .map((record) => record.id)
-      byField.set(field.id, { ids, orderById: new Map(ids.map((id, index) => [id, index])) })
+      const ids: string[] = []
+      const placeById: AudioPlaylist['placeById'] = new Map()
+      for (const records of sections) {
+        const groupRange = { start: ids.length, end: ids.length }
+        for (const record of records) {
+          if (isEmptyValue(field, record.values[field.id])) continue
+          placeById.set(record.id, { order: ids.length, groupRange })
+          ids.push(record.id)
+        }
+        groupRange.end = ids.length
+      }
+      byField.set(field.id, { ids, placeById })
     }
     return byField
-  }, [visibleFields, displayedRecords])
+  }, [visibleFields, groups, collapsedGroups, derived])
 
   const [audioRequest, setAudioRequest] = useState<{
     recordId: string
@@ -1160,6 +1177,7 @@ export function TableView({
                   isLastFrozen={frozenCount > 0 && columnIndex === frozenCount - 1}
                   frozen={frozenCount > 0}
                   playback={config.audioPlayback?.[field.id]}
+                  grouped={groups !== null}
                   onPlaybackChange={(playback) =>
                     patchConfig({
                       audioPlayback: { ...config.audioPlayback, [field.id]: playback }
@@ -1472,7 +1490,7 @@ const TableRecordRow = memo(function TableRecordRow({
   columnWidths: number[]
   stickyLefts: (number | undefined)[]
   frozenCount: number
-  audioPlaylists: Map<string, { ids: string[]; orderById: Map<string, number> }>
+  audioPlaylists: Map<string, AudioPlaylist>
   audioPlaybackConfig: TableViewType['config']['audioPlayback']
   audioRequestFieldId?: string
   audioRequestToken?: number
@@ -1551,11 +1569,13 @@ const TableRecordRow = memo(function TableRecordRow({
         let audioPlayback: AudioPlayback | undefined
         if (field.type === 'audio') {
           const playlist = audioPlaylists.get(field.id)
+          const place = playlist?.placeById.get(record.id)
           const cfg = audioPlaybackConfig?.[field.id]
           audioPlayback = {
             groupId: `${viewId}:${field.id}`,
-            order: playlist?.orderById.get(record.id) ?? 0,
+            order: place?.order ?? 0,
             total: playlist?.ids.length ?? 0,
+            groupRange: place?.groupRange ?? { start: 0, end: 0 },
             autoPlayNext: cfg?.autoPlayNext ?? true,
             repeatMode: cfg?.repeatMode ?? 'off',
             shuffleMode: cfg?.shuffleMode ?? 'off',

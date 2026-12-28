@@ -29,6 +29,7 @@ export function ColumnHeader({
   isLastFrozen,
   frozen,
   playback,
+  grouped,
   onPlaybackChange,
   onEdit,
   sort,
@@ -55,6 +56,8 @@ export function ColumnHeader({
   isLastFrozen?: boolean
   frozen?: boolean
   playback?: AudioPlaybackConfig
+  /** Whether the view is grouped, so an audio column can stay in a group. */
+  grouped: boolean
   onPlaybackChange: (playback: AudioPlaybackConfig) => void
   onEdit: () => void
   /** Which way the view is sorted by this field, if it is. */
@@ -179,7 +182,7 @@ export function ColumnHeader({
             </DropdownMenuItem>
           )}
           {field.type === 'audio' && (
-            <PlaybackItems playback={playback} onChange={onPlaybackChange} />
+            <PlaybackItems playback={playback} grouped={grouped} onChange={onPlaybackChange} />
           )}
           <DropdownMenuSeparator />
           {(['asc', 'desc'] as const).map((direction) => (
@@ -249,22 +252,32 @@ const CLIP_END = {
   stop: { autoPlayNext: false, repeatMode: 'off' },
   one: { autoPlayNext: false, repeatMode: 'one' },
   next: { autoPlayNext: true, repeatMode: 'off' },
+  groupOnce: { autoPlayNext: true, repeatMode: 'groupOnce' },
+  group: { autoPlayNext: true, repeatMode: 'group' },
   all: { autoPlayNext: true, repeatMode: 'all' }
 } as const
 
 /** How an audio column plays through its clips. */
 function PlaybackItems({
   playback = { ...CLIP_END.next, shuffleMode: 'off' },
+  grouped,
   onChange
 }: {
   playback?: AudioPlaybackConfig
+  grouped: boolean
   onChange: (playback: AudioPlaybackConfig) => void
 }): React.JSX.Element {
   const { autoPlayNext, repeatMode, shuffleMode } = playback
   // Read in the player's order of precedence, so older files that saved a
-  // contradicting pair show what they actually do.
-  const clipEnd: keyof typeof CLIP_END =
-    repeatMode === 'one' ? 'one' : !autoPlayNext ? 'stop' : repeatMode === 'all' ? 'all' : 'next'
+  // contradicting pair show what they actually do. While the view isn't
+  // grouped, the whole table is the one group, and the modes that stay in a
+  // group are shown as their whole-table counterparts.
+  let clipEnd: keyof typeof CLIP_END
+  if (repeatMode === 'one') clipEnd = 'one'
+  else if (!autoPlayNext) clipEnd = 'stop'
+  else if (repeatMode === 'groupOnce') clipEnd = grouped ? 'groupOnce' : 'next'
+  else if (repeatMode === 'group') clipEnd = grouped ? 'group' : 'all'
+  else clipEnd = repeatMode === 'all' ? 'all' : 'next'
   return (
     <>
       <DropdownMenuSeparator />
@@ -279,12 +292,22 @@ function PlaybackItems({
           >
             <DropdownMenuRadioItem value="stop">Stop</DropdownMenuRadioItem>
             <DropdownMenuRadioItem value="one">Repeat clip</DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="next">Play next</DropdownMenuRadioItem>
+            {grouped && (
+              <DropdownMenuRadioItem value="groupOnce">
+                Play next, stop at end of group
+              </DropdownMenuRadioItem>
+            )}
+            <DropdownMenuRadioItem value="next">
+              {grouped ? 'Play next, stop at end of table' : 'Play next'}
+            </DropdownMenuRadioItem>
+            {grouped && (
+              <DropdownMenuRadioItem value="group">Play next, repeat group</DropdownMenuRadioItem>
+            )}
             <DropdownMenuRadioItem value="all">Play next, repeat all</DropdownMenuRadioItem>
           </DropdownMenuRadioGroup>
         </DropdownMenuSubContent>
       </DropdownMenuSub>
-      {(clipEnd === 'next' || clipEnd === 'all') && (
+      {clipEnd !== 'stop' && clipEnd !== 'one' && (
         <DropdownMenuCheckboxItem
           checked={shuffleMode === 'on'}
           onCheckedChange={(checked) =>

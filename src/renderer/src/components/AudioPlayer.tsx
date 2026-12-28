@@ -24,6 +24,9 @@ export interface AudioPlayback {
   order: number
   /** How many playable cells the column has, mounted or not. */
   total: number
+  /** The run of positions, `end` excluded, that this cell's group takes up:
+   *  the whole column when the view isn't grouped. */
+  groupRange: { start: number; end: number }
   autoPlayNext: boolean
   repeatMode: AudioRepeatMode
   shuffleMode: AudioShuffleMode
@@ -41,6 +44,8 @@ interface PlaylistState {
    *  is recognised as a continuation rather than a fresh session. */
   next?: number
   shuffleMode?: AudioShuffleMode
+  /** Whether that pass was dealt from one group rather than the column. */
+  shuffledGroup?: boolean
 }
 
 // Players remain separate controls, but a table column can opt them into one
@@ -67,15 +72,25 @@ function shuffled(items: number[]): number[] {
   return result
 }
 
-/** Every position in the playlist but the one playing, which is where a
- *  shuffled pass starts from. */
-function othersShuffled(playback: AudioPlayback): number[] {
-  const others: number[] = []
-  for (let i = 0; i < playback.total; i += 1) if (i !== playback.order) others.push(i)
-  return shuffled(others)
+function staysInGroup(playback: AudioPlayback): boolean {
+  return playback.repeatMode === 'group' || playback.repeatMode === 'groupOnce'
 }
 
-function playFromStart(audio: HTMLAudioElement): void {
+/** The positions playback moves through: one group's, or the whole column's. */
+function playRange(playback: AudioPlayback): { start: number; end: number } {
+  return staysInGroup(playback) ? playback.groupRange : { start: 0, end: playback.total }
+}
+
+/** Deals a new shuffled pass: every position in range but the one playing. */
+function startShuffledPass(state: PlaylistState, playback: AudioPlayback): void {
+  const { start, end } = playRange(playback)
+  const others: number[] = []
+  for (let i = start; i < end; i += 1) if (i !== playback.order) others.push(i)
+  state.shuffleRemaining = shuffled(others)
+  state.shuffledGroup = staysInGroup(playback)
+}
+
+function playFromStart(audio: Pick<HTMLAudioElement, 'currentTime' | 'play'>): void {
   audio.currentTime = 0
   void audio.play().catch(() => undefined)
 }
@@ -91,10 +106,14 @@ function beginPlaylistSession(playback: AudioPlayback): void {
     return
   }
   state.shuffleMode = playback.shuffleMode
-  state.shuffleRemaining = othersShuffled(playback)
+  startShuffledPass(state, playback)
 }
 
-function advancePlaylist(audio: HTMLAudioElement, playback: AudioPlayback): void {
+/** Moves on from the clip that just ended, as the column's settings say to. */
+export function advancePlaylist(
+  audio: Pick<HTMLAudioElement, 'currentTime' | 'play'>,
+  playback: AudioPlayback
+): void {
   // Repeating one clip stands on its own; it never moves through the playlist.
   if (playback.repeatMode === 'one') {
     playFromStart(audio)
@@ -105,33 +124,35 @@ function advancePlaylist(audio: HTMLAudioElement, playback: AudioPlayback): void
     return
   }
   const state = playlistState(playback.groupId)
+  const { start, end } = playRange(playback)
+  const repeats = playback.repeatMode === 'group' || playback.repeatMode === 'all'
 
   let next: number | undefined
   if (playback.shuffleMode === 'on') {
-    if (state.shuffleMode !== 'on') {
+    // Shuffle, or what it draws from, may have been changed mid-clip.
+    if (state.shuffleMode !== 'on' || state.shuffledGroup !== staysInGroup(playback)) {
       state.shuffleMode = 'on'
-      state.shuffleRemaining = othersShuffled(playback)
+      startShuffledPass(state, playback)
     }
     // Rows can come and go between clips (a filter, an edit), so drop
-    // positions the column no longer has.
+    // positions no longer in range.
     state.shuffleRemaining = state.shuffleRemaining.filter(
-      (candidate) => candidate !== playback.order && candidate < playback.total
+      (candidate) => candidate !== playback.order && candidate >= start && candidate < end
     )
     next = state.shuffleRemaining.shift()
-    if (next === undefined && playback.repeatMode === 'all') {
-      state.shuffleRemaining = othersShuffled(playback)
+    if (next === undefined && repeats) {
+      startShuffledPass(state, playback)
       next = state.shuffleRemaining.shift() ?? playback.order
     }
   } else {
     state.shuffleMode = 'off'
     const following = playback.order + 1
-    next =
-      following < playback.total ? following : playback.repeatMode === 'all' ? 0 : undefined
+    next = following < end ? following : repeats ? start : undefined
   }
 
   if (next === undefined) return
   state.next = next
-  // A one-clip column repeating itself is the only case that stays put.
+  // A one-clip column or group repeating itself is the only case that stays put.
   if (next === playback.order) playFromStart(audio)
   else playback.requestPlay(next)
 }

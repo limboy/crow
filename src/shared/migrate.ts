@@ -248,7 +248,10 @@ function normalizeAudioPlayback(value: unknown): TableViewConfig['audioPlayback'
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
     const entry = raw as Record<string, unknown>
     const repeatMode =
-      entry.repeatMode === 'one' || entry.repeatMode === 'all'
+      entry.repeatMode === 'one' ||
+      entry.repeatMode === 'groupOnce' ||
+      entry.repeatMode === 'group' ||
+      entry.repeatMode === 'all'
         ? entry.repeatMode
         : entry.loop === true
           ? 'one'

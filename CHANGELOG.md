@@ -9,6 +9,7 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 - Opening a record from a Kanban board, gallery, calendar or dashboard shows it read-only, as it does from a table, with an Edit button to change it. New cards still open ready to fill in.
 - The highlight around a Kanban card is no longer cut off at the top of its column, nor are those around tabs, toolbar buttons and chart records at the edge of what they scroll in.
 - Remove a document from the recent list with the × beside it, or empty the list with Clear. The documents themselves are not deleted.
+- In a grouped table, an audio column can keep to the group being played: under "When a clip ends", choose "Play next, stop at end of group" or "Play next, repeat group".
 
 ## 4.4.0 - 2026-12-28
 
