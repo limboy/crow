@@ -6,6 +6,8 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 
 ## Unreleased
 
+## 4.4.0 - 2026-12-28
+
 - Opening a record from a table shows it read-only, with an Edit button to change it. Right-click a row for "Edit record" to go straight to editing.
 - Records open in the middle of the window, with more room to read and edit them.
 - Text in the record panel and the cell preview is larger and easier to read.
