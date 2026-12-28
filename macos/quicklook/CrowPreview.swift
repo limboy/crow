@@ -122,9 +122,6 @@ struct CrowPreview {
     } else {
       body += "<p class=note>\(esc(Self.legacyNote))</p>"
     }
-    if tables.contains(where: { !$0.rows.isEmpty }) {
-      body += "<input id=filter type=search placeholder=\"Filter records\" autocomplete=off>"
-    }
     for t in tables {
       body += "<details open><summary><h2>\(esc(t.name))<span>\(t.recordCount.formatted()) records · \(t.fields.count) fields</span></h2></summary>"
       body += "<div class=fields>"
@@ -133,7 +130,7 @@ struct CrowPreview {
       if !t.rows.isEmpty, !t.columns.isEmpty {
         body += "<div class=scroll><table><thead><tr>" + t.columns.map { "<th>\(esc($0))</th>" }.joined() + "</tr></thead><tbody>"
         for row in t.rows { body += "<tr>" + row.map { "<td>\(html($0))</td>" }.joined() + "</tr>" }
-        body += "</tbody></table></div><p class=\"more none\" hidden>No matching records.</p>"
+        body += "</tbody></table></div>"
       }
       if t.recordCount > t.rows.count {
         body += "<p class=more>and \((t.recordCount - t.rows.count).formatted()) more…</p>"
@@ -142,7 +139,7 @@ struct CrowPreview {
     }
     return """
     <!doctype html><html><head><meta charset="utf-8"><style>\(css)</style></head>
-    <body><header><h1>\(esc(title))</h1><p>Crow Document</p></header>\(body)<script>\(script)</script></body></html>
+    <body><header><h1>\(esc(title))</h1><p>Crow Document</p></header>\(body)</body></html>
     """
   }
 
@@ -172,8 +169,6 @@ header p { margin: 2px 0 0; color: var(--muted); }
 .meta { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 18px 0 8px; padding: 14px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .meta dt { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
 .meta dd { margin: 2px 0 0; font-weight: 500; font-variant-numeric: tabular-nums; }
-#filter { width: 100%; margin: 16px 0 0; padding: 6px 10px; font: inherit; color: var(--fg); background: var(--chip); border: 1px solid var(--line); border-radius: 7px; outline: none; }
-#filter:focus { border-color: #007aff; }
 details { margin-top: 24px; }
 summary { list-style: none; cursor: default; }
 summary::-webkit-details-marker { display: none; }
@@ -195,21 +190,4 @@ tbody tr:hover { background: var(--chip); }
 .red { background: #ff3b3026; } .orange { background: #ff950026; } .amber { background: #ffcc0033; }
 .green { background: #34c75926; } .teal { background: #30b0c726; } .blue { background: #007aff26; }
 .indigo { background: #5856d626; } .purple { background: #af52de26; } .pink { background: #ff2d5526; }
-"""
-
-// Filters every table's rows by the search box.
-private let script = """
-const filter = document.getElementById('filter');
-filter?.addEventListener('input', () => {
-  const q = filter.value.trim().toLowerCase();
-  for (const table of document.querySelectorAll('table')) {
-    let shown = 0;
-    for (const row of table.tBodies[0].rows) {
-      const match = !q || row.textContent.toLowerCase().includes(q);
-      row.hidden = !match;
-      if (match) shown++;
-    }
-    table.parentElement.nextElementSibling.hidden = shown > 0;
-  }
-});
 """

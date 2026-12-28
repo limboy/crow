@@ -1,7 +1,7 @@
 // Quick Look preview for .crow documents: the HTML summary from
 // CrowPreview.swift in a live web view. It's a view-based preview (not
 // data-based) so Finder's preview pane hosts it too, and it stays
-// interactive there — tables collapse, scroll sideways and filter.
+// interactive there — tables collapse and scroll sideways.
 import Cocoa
 import QuickLookUI
 import WebKit

@@ -12,6 +12,7 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 - Text fields are shown as formatted Markdown in the record panel and the cell preview: headings, lists, links, tables, code and more. Editing still shows the text as you typed it.
 - Scrolling past the end of a list, table or panel bounces, as in other Mac apps.
 - An audio column has one setting for what happens when a clip ends (stop, play next, repeat the clip, or repeat all) in place of separate auto-play and repeat settings that could contradict each other.
+- Previewing a document in Finder no longer shows a box for filtering records.
 
 ## 4.3.1 - 2026-12-27
 
