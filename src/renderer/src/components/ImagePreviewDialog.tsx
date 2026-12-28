@@ -16,7 +16,10 @@ export function ImagePreviewDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="flex w-auto max-w-[calc(100%-2rem)] items-center justify-center border-none bg-transparent p-0 shadow-none ring-0 sm:max-w-[calc(100%-4rem)]"
+        // A dialog opened from another has no backdrop unless asked, and the
+        // image would lie on the record with nothing to tell them apart.
+        overlayProps={{ forceRender: true, className: 'bg-black/60' }}
+        className="flex w-max max-w-[calc(100%-2rem)] items-center justify-center border-none bg-transparent p-0 shadow-none ring-0 sm:max-w-[calc(100%-4rem)]"
       >
         <DialogTitle className="sr-only">Image preview</DialogTitle>
         <img

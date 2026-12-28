@@ -7,7 +7,7 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 ## Unreleased
 
 - Opening a record from a table shows it read-only, with an Edit button to change it. Right-click a row for "Edit record" to go straight to editing.
-- The record panel can be widened for more room to read or edit, and stays that way for the next record.
+- Records open in the middle of the window, with more room to read and edit them.
 - Text in the record panel and the cell preview is larger and easier to read.
 - Scrolling past the end of a list, table or panel bounces, as in other Mac apps.
 - An audio column has one setting for what happens when a clip ends (stop, play next, repeat the clip, or repeat all) in place of separate auto-play and repeat settings that could contradict each other.

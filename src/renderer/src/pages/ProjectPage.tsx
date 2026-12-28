@@ -35,7 +35,7 @@ import { Separator } from '@/components/ui/separator'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { PageHeader } from '@/components/PageHeader'
 import { ProjectCommandPalette } from '@/components/ProjectSearchDialogs'
-import { RecordSheet } from '@/components/RecordSheet'
+import { RecordDialog } from '@/components/RecordDialog'
 import { TableView } from '@/views/TableView'
 import { KanbanView } from '@/views/KanbanView'
 import { GalleryView } from '@/views/GalleryView'
@@ -165,8 +165,8 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
     tables.find((t) => t.id === ref.tableId)?.records.some((r) => r.id === ref.recordId)
   )
   const shown = trail.at(-1)
-  const sheetTable = tables.find((t) => t.id === shown?.tableId) ?? activeTable
-  const updateSheet = useUpdateTable(id, sheetTable?.id ?? '')
+  const recordTable = tables.find((t) => t.id === shown?.tableId) ?? activeTable
+  const updateRecordTable = useUpdateTable(id, recordTable?.id ?? '')
 
   const selectView = (viewId: string): void =>
     setActiveViewIds((prev) => (activeTable ? { ...prev, [activeTable.id]: viewId } : prev))
@@ -267,21 +267,21 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
             </ErrorBoundary>
           </div>
 
-          {sheetTable && (
-            <RecordSheet
+          {recordTable && (
+            <RecordDialog
               projectId={project.id}
-              table={sheetTable}
-              view={sheetTable === activeTable ? activeView : undefined}
+              table={recordTable}
+              view={recordTable === activeTable ? activeView : undefined}
               recordId={shown?.recordId ?? null}
               editing={editing}
               onEditingChange={setRecordEditing}
-              showTable={trail.length > 1 || sheetTable !== activeTable}
+              showTable={trail.length > 1 || recordTable !== activeTable}
               onBack={trail.length > 1 ? () => setOpenRecords(trail.slice(0, -1)) : undefined}
               onClose={() => {
                 setOpenRecords([])
                 setRecordEditing(undefined)
               }}
-              update={updateSheet}
+              update={updateRecordTable}
             />
           )}
 

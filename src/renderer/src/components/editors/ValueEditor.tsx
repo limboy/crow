@@ -21,7 +21,7 @@ import { RelationEditor } from './RelationEditor'
 import { SelectEditor } from './SelectEditor'
 import { VideoEditor } from './VideoEditor'
 
-/** Full-size editor for one field value, used in the record detail sheet. */
+/** Full-size editor for one field value, used in the record panel. */
 export function ValueEditor({
   projectId,
   field,
