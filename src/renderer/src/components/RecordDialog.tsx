@@ -195,6 +195,10 @@ export function RecordDialog({
         // Editing starts in the first field. With nothing to fill in, focus
         // would land on the first link instead, and scroll down to reach it.
         initialFocus={editing ? undefined : popupRef}
+        // Dimmed without the usual blur: the blur is redrawn from the whole view
+        // for as long as the record scrolls over it, and is the suspect in the
+        // popup and its backdrop dropping out for a frame while it does.
+        overlayProps={{ className: 'bg-black/25 supports-backdrop-filter:backdrop-blur-none' }}
         className="flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[720px]"
       >
         {content ?? lastContent.current}
