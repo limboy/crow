@@ -18,6 +18,7 @@ import { useProjectTables, useRecordActions } from '@/lib/relations'
 import { cn } from '@/lib/utils'
 import { AudioPlayer } from './AudioPlayer'
 import { ChoiceBadge } from './ChoiceBadge'
+import { MarkdownText } from './MarkdownText'
 import { RatingStars } from './RatingStars'
 import { RecordBadge, RecordLink } from './RecordBadge'
 
@@ -40,6 +41,8 @@ export function FullValue({
   const actions = useRecordActions()
 
   switch (field.type) {
+    case 'text':
+      return <MarkdownText text={displayValue(field, value, tables)} />
     case 'select': {
       const choice = choiceById(field, value)
       return choice ? <ChoiceBadge choice={choice} /> : null
