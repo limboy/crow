@@ -106,7 +106,7 @@ export function CalendarView({
   table: Table
   view: CalendarViewType
   update: TableUpdater
-  onOpenRecord: (recordId: string) => void
+  onOpenRecord: (recordId: string, editing?: boolean) => void
 }): React.JSX.Element {
   const [anchorDate, setAnchorDate] = useState(() => new Date())
   const [addFieldOpen, setAddFieldOpen] = useState(false)
@@ -179,7 +179,7 @@ export function CalendarView({
       const value = format(day, timed ? "yyyy-MM-dd'T'HH:mm" : 'yyyy-MM-dd')
       const next = ops.addRecord(p, { [dateSource.id]: value })
       const created = next.records[next.records.length - 1]
-      onOpenRecord(created.id)
+      onOpenRecord(created.id, true)
       return next
     })
   }

@@ -6,6 +6,8 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 
 ## Unreleased
 
+- Opening a record from a Kanban board, gallery, calendar or dashboard shows it read-only, as it does from a table, with an Edit button to change it. New cards still open ready to fill in.
+
 ## 4.4.0 - 2026-12-28
 
 - Opening a record from a table shows it read-only, with an Edit button to change it. Right-click a row for "Edit record" to go straight to editing.

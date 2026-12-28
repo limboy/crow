@@ -67,7 +67,7 @@ export function KanbanView({
   table: Table
   view: KanbanViewType
   update: TableUpdater
-  onOpenRecord: (recordId: string) => void
+  onOpenRecord: (recordId: string, editing?: boolean) => void
 }): React.JSX.Element {
   const config = view.config
   // Sorting by a relation field compares the labels of the linked records,
@@ -259,7 +259,7 @@ export function KanbanView({
                       p,
                       group.key === UNCATEGORIZED ? {} : { [groupField.id]: group.key }
                     )
-                    onOpenRecord(next.records[next.records.length - 1].id)
+                    onOpenRecord(next.records[next.records.length - 1].id, true)
                     return next
                   })
                 }
