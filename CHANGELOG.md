@@ -6,6 +6,8 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 
 ## Unreleased
 
+- An audio column has one setting for what happens when a clip ends (stop, play next, repeat the clip, or repeat all) in place of separate auto-play and repeat settings that could contradict each other.
+
 ## 4.3.1 - 2026-12-27
 
 - Fixed a number on a dashboard, such as an average, counting records that have no value in the field it measures.

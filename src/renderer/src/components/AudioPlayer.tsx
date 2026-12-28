@@ -95,17 +95,16 @@ function beginPlaylistSession(playback: AudioPlayback): void {
 }
 
 function advancePlaylist(audio: HTMLAudioElement, playback: AudioPlayback): void {
+  // Repeating one clip stands on its own; it never moves through the playlist.
+  if (playback.repeatMode === 'one') {
+    playFromStart(audio)
+    return
+  }
   if (!playback.autoPlayNext) {
     playlists.delete(playback.groupId)
     return
   }
   const state = playlistState(playback.groupId)
-
-  if (playback.repeatMode === 'one') {
-    state.next = playback.order
-    playFromStart(audio)
-    return
-  }
 
   let next: number | undefined
   if (playback.shuffleMode === 'on') {

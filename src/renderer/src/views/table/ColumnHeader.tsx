@@ -2,8 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Check, ChevronDown } from 'lucide-react'
 import type {
   AudioPlaybackConfig,
-  AudioRepeatMode,
-  AudioShuffleMode,
   Field,
   SortRule
 } from '@shared/types'
@@ -245,60 +243,56 @@ export function ColumnHeader({
   )
 }
 
+/** What an audio column does when a clip ends. The config stores this as two
+ *  settings, but offering them separately let them contradict each other. */
+const CLIP_END = {
+  stop: { autoPlayNext: false, repeatMode: 'off' },
+  one: { autoPlayNext: false, repeatMode: 'one' },
+  next: { autoPlayNext: true, repeatMode: 'off' },
+  all: { autoPlayNext: true, repeatMode: 'all' }
+} as const
+
 /** How an audio column plays through its clips. */
 function PlaybackItems({
-  playback,
+  playback = { ...CLIP_END.next, shuffleMode: 'off' },
   onChange
 }: {
   playback?: AudioPlaybackConfig
   onChange: (playback: AudioPlaybackConfig) => void
 }): React.JSX.Element {
-  const current: AudioPlaybackConfig = {
-    autoPlayNext: playback?.autoPlayNext ?? true,
-    repeatMode: playback?.repeatMode ?? 'off',
-    shuffleMode: playback?.shuffleMode ?? 'off'
-  }
+  const { autoPlayNext, repeatMode, shuffleMode } = playback
+  // Read in the player's order of precedence, so older files that saved a
+  // contradicting pair show what they actually do.
+  const clipEnd: keyof typeof CLIP_END =
+    repeatMode === 'one' ? 'one' : !autoPlayNext ? 'stop' : repeatMode === 'all' ? 'all' : 'next'
   return (
     <>
       <DropdownMenuSeparator />
-      <DropdownMenuCheckboxItem
-        checked={current.autoPlayNext}
-        onCheckedChange={(checked) => onChange({ ...current, autoPlayNext: checked === true })}
-      >
-        Auto-play next
-      </DropdownMenuCheckboxItem>
-      {current.autoPlayNext && (
-        <>
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>Repeat mode</DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              <DropdownMenuRadioGroup
-                value={current.repeatMode}
-                onValueChange={(next) =>
-                  onChange({ ...current, repeatMode: next as AudioRepeatMode })
-                }
-              >
-                <DropdownMenuRadioItem value="off">Off</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="one">One</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="all">All</DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>Shuffle mode</DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              <DropdownMenuRadioGroup
-                value={current.shuffleMode}
-                onValueChange={(next) =>
-                  onChange({ ...current, shuffleMode: next as AudioShuffleMode })
-                }
-              >
-                <DropdownMenuRadioItem value="off">Off</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="on">On</DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-        </>
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger>When a clip ends</DropdownMenuSubTrigger>
+        <DropdownMenuSubContent>
+          <DropdownMenuRadioGroup
+            value={clipEnd}
+            onValueChange={(next) =>
+              onChange({ ...playback, ...CLIP_END[next as keyof typeof CLIP_END] })
+            }
+          >
+            <DropdownMenuRadioItem value="stop">Stop</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="one">Repeat clip</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="next">Play next</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="all">Play next, repeat all</DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+      {(clipEnd === 'next' || clipEnd === 'all') && (
+        <DropdownMenuCheckboxItem
+          checked={shuffleMode === 'on'}
+          onCheckedChange={(checked) =>
+            onChange({ ...playback, shuffleMode: checked === true ? 'on' : 'off' })
+          }
+        >
+          Shuffle
+        </DropdownMenuCheckboxItem>
       )}
     </>
   )
