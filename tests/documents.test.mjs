@@ -104,3 +104,18 @@ test('two copies of a document opened at once get an id each', async () => {
   assert.deepEqual(results.map((r) => r.status), ['switched', 'switched'])
   assert.notEqual(results[0].id, results[1].id)
 })
+
+test('a document taken off the recent list stays on disk, and clearing takes them all', async () => {
+  documents.clearRecentDocuments()
+  const paths = [await document('recent-a'), await document('recent-b'), await document('recent-c')]
+  for (const path of paths) await documents.switchDocument(open(), path)
+  const listed = () => documents.getRecentDocuments().map((doc) => doc.path)
+  assert.deepEqual(listed(), paths.toReversed())
+
+  documents.forgetRecentDocument(paths[1])
+  assert.deepEqual(listed(), [paths[2], paths[0]])
+
+  documents.clearRecentDocuments()
+  assert.deepEqual(listed(), [])
+  for (const path of paths) await fs.access(path)
+})

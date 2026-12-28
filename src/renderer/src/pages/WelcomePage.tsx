@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { FileText } from 'lucide-react'
+import { FileText, X } from 'lucide-react'
 import type { ContextMenuItem, RecentDocument } from '@shared/types'
 import { PageHeader } from '@/components/PageHeader'
+import { Button } from '@/components/ui/button'
 import { useWorkspace } from '@/components/WorkspaceContext'
 import { isMac } from '@/lib/format'
 
@@ -29,12 +30,15 @@ export default function WelcomePage(): React.JSX.Element {
     const items: ContextMenuItem[] = [{ id: 'open', label: 'Open' }]
     if (inWorkspace) items.push({ id: 'openNewWindow', label: 'Open in New Window' })
     items.push({ id: 'reveal', label: isMac ? 'Show in Finder' : 'Show in Folder' })
+    items.push({ id: 'sep', label: '', type: 'separator' })
+    items.push({ id: 'remove', label: 'Remove from Recent' })
     const action = await window.api.showContextMenu(items)
     if (action === 'open') {
       if (inWorkspace) void switchToDocument(path)
       else void window.api.openDocument(path)
     } else if (action === 'openNewWindow') void window.api.openDocument(path)
     else if (action === 'reveal') void window.api.revealDocument(path)
+    else if (action === 'remove') void window.api.removeRecentDocument(path)
   }
 
   const onDragOver = (e: React.DragEvent): void => {
@@ -76,10 +80,25 @@ export default function WelcomePage(): React.JSX.Element {
 
           {recent.length > 0 ? (
             <section className="flex flex-col gap-1">
-              <h2 className="px-2 text-xs font-medium text-muted-foreground">Recent</h2>
+              <div className="flex items-center justify-between pl-2">
+                <h2 className="text-xs font-medium text-muted-foreground">Recent</h2>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  aria-label="Clear recent documents"
+                  className="text-muted-foreground"
+                  onClick={() => void window.api.clearRecentDocuments()}
+                >
+                  Clear
+                </Button>
+              </div>
               <ul className="flex flex-col">
                 {recent.map((doc) => (
-                  <li key={doc.path}>
+                  <li
+                    key={doc.path}
+                    onContextMenu={openRecentContextMenu(doc.path)}
+                    className="group flex items-center rounded-md pr-1.5 hover:bg-accent"
+                  >
                     <button
                       type="button"
                       title={doc.path}
@@ -90,14 +109,22 @@ export default function WelcomePage(): React.JSX.Element {
                           void window.api.openDocument(doc.path)
                         }
                       }}
-                      onContextMenu={openRecentContextMenu(doc.path)}
-                      className="flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
+                      className="flex min-w-0 flex-1 cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm"
                     >
                       <FileText className="size-4 shrink-0 text-muted-foreground" />
                       <span className="max-w-[70%] shrink-0 truncate">{doc.name}</span>
                       <span className="min-w-0 flex-1 truncate pl-4 text-right text-xs text-muted-foreground">
                         {doc.displayPath}
                       </span>
+                    </button>
+                    <button
+                      type="button"
+                      title="Remove from Recent"
+                      aria-label={`Remove ${doc.name} from recent documents`}
+                      onClick={() => void window.api.removeRecentDocument(doc.path)}
+                      className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100"
+                    >
+                      <X className="size-3.5" />
                     </button>
                   </li>
                 ))}

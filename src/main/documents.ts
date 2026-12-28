@@ -176,6 +176,15 @@ function removeRecent(path: string): void {
   recentChanged()
 }
 
+/** Takes a document off the recent list at the user's request, leaving the file
+ *  alone. The system keeps a list of its own (the Dock menu) that can only be
+ *  cleared whole, so that one is rebuilt from what's left. */
+export function forgetRecentDocument(path: string): void {
+  removeRecent(path)
+  app.clearRecentDocuments()
+  for (const { path: kept } of getRecentDocuments().reverse()) app.addRecentDocument(kept)
+}
+
 /** Shows a recent document in Finder (or the platform's file manager). */
 function revealRecentDocument(path: string): void {
   if (readRecent().includes(path)) shell.showItemInFolder(path)
@@ -959,6 +968,8 @@ export function registerDocumentIpc(): void {
   )
   ipcMain.handle('documents:path', (_e, id: string) => getDocumentPath(id))
   ipcMain.handle('documents:recent', () => getRecentDocuments())
+  ipcMain.handle('documents:forgetRecent', (_e, path: string) => forgetRecentDocument(path))
+  ipcMain.handle('documents:clearRecent', () => clearRecentDocuments())
   ipcMain.handle('documents:reveal', (_e, path: string) => revealRecentDocument(path))
   watchRecentFolders()
 }

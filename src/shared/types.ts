@@ -551,8 +551,12 @@ export interface Api {
   /** Current on-disk path of an open document id, or null if not open. */
   getDocumentPath: (id: string) => Promise<string | null>
   getRecentDocuments: () => Promise<RecentDocument[]>
+  /** Takes one document off the recent list; the file itself is left alone. */
+  removeRecentDocument: (path: string) => Promise<void>
+  /** Empties the recent list; the files themselves are left alone. */
+  clearRecentDocuments: () => Promise<void>
   /** Registers a callback for when the recent list changes — a document was
-   *  opened, or one was renamed or deleted on disk. Returns an unsubscribe. */
+   *  opened or taken off it, or one was renamed or deleted on disk. Returns an unsubscribe. */
   onRecentDocumentsChanged: (callback: () => void) => () => void
   /** Shows a recent document in Finder. */
   revealDocument: (path: string) => Promise<void>
