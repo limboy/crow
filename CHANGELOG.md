@@ -10,6 +10,8 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 - The highlight around a Kanban card is no longer cut off at the top of its column, nor are those around tabs, toolbar buttons and chart records at the edge of what they scroll in.
 - Remove a document from the recent list with the × beside it, or empty the list with Clear. The documents themselves are not deleted.
 - In a grouped table, an audio column can keep to the group being played: under "When a clip ends", choose "Play next, stop at end of group" or "Play next, repeat group".
+- In a grouped table, the title of the group you are scrolling through stays in view below the column headings, so you can see where you are and collapse the group from anywhere in it.
+- Moving to a record further down a table, by keyboard, search or audio playback, no longer leaves the bottom of its row cut off.
 
 ## 4.4.0 - 2026-12-28
 

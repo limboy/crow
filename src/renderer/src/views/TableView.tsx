@@ -75,11 +75,12 @@ const MIN_COLUMN_WIDTH = 100
 const MAX_COLUMN_WIDTH = 600
 /** Row-number column, in pixels — `w-11`, which the summary bar has to match. */
 const GUTTER_WIDTH = 44
-/** Column header row, in pixels — `h-8`. It floats over the top of the scroll
- *  container, so scrolling a row into view has to clear it. */
+/** Column header row, in pixels — `h-8`. It takes up the top of the scroll
+ *  container and stays there, so scrolling a row into view has to clear it. */
 const HEADER_HEIGHT = 32
 /** Group heading row, in pixels — `h-8`, fixed so the row layout below can be
- *  computed rather than measured. */
+ *  computed rather than measured. The heading of the group being scrolled
+ *  through sticks below the column header, which rows have to clear as well. */
 const GROUP_HEADER_HEIGHT = 32
 /** How much to render above and below the viewport, so a flick of the wheel
  *  lands on rows that are already there. */
@@ -91,8 +92,10 @@ const OVERSCAN = 320
  * only the slice of rows the viewport is actually over.
  */
 type VirtualRow = { top: number; height: number } & (
-  | { kind: 'group'; key: string; group: RecordGroup }
-  | { kind: 'record'; record: RecordRow; number: number }
+  /** `extent` is the height of the heading and the group's rows on show. */
+  | { kind: 'group'; key: string; group: RecordGroup; extent: number }
+  /** `heading` is the index of the group heading the row is under, if any. */
+  | { kind: 'record'; record: RecordRow; number: number; heading?: number }
 )
 
 /** An audio column's clips in display order, and where each record's sits. */
@@ -118,20 +121,27 @@ function layOutRows(
   const indexByRecordId = new Map<string, number>()
   let top = 0
   let number = 0
-  const pushRecord = (record: RecordRow): void => {
+  const pushRecord = (record: RecordRow, heading?: number): void => {
     number += 1
     indexByRecordId.set(record.id, items.length)
-    items.push({ kind: 'record', record, number, top, height: rowHeight })
+    items.push({ kind: 'record', record, number, heading, top, height: rowHeight })
     top += rowHeight
   }
 
   if (groups) {
     for (const group of groups) {
-      items.push({ kind: 'group', key: group.key, group, top, height: GROUP_HEADER_HEIGHT })
+      const shown = collapsedGroups.has(group.key) ? [] : group.records
+      const heading = items.length
+      items.push({
+        kind: 'group',
+        key: group.key,
+        group,
+        extent: GROUP_HEADER_HEIGHT + shown.length * rowHeight,
+        top,
+        height: GROUP_HEADER_HEIGHT
+      })
       top += GROUP_HEADER_HEIGHT
-      if (!collapsedGroups.has(group.key)) {
-        for (const record of group.records) pushRecord(record)
-      }
+      for (const record of shown) pushRecord(record, heading)
     }
   } else {
     for (const record of records) pushRecord(record)
@@ -347,11 +357,21 @@ export function TableView({
   const lastRow =
     rows.items.length === 0 ? -1 : Math.min(windowRange.last, rows.items.length - 1)
   const windowedRows = lastRow >= firstRow ? rows.items.slice(firstRow, lastRow + 1) : []
+  // A window that opens partway through a group still renders the group's
+  // heading, in its real place above, for it to stick from.
+  const firstWindowed = windowedRows[0]
+  const headingAbove =
+    firstWindowed?.kind === 'record' && firstWindowed.heading !== undefined
+      ? rows.items[firstWindowed.heading]
+      : undefined
   // Empty rows standing in for everything above and below the window, so the
   // scrollbar spans the whole table and the rows in view sit at their real
   // offsets.
   const lastWindowed = windowedRows[windowedRows.length - 1]
-  const topSpacer = windowedRows.length > 0 ? windowedRows[0].top : 0
+  const topSpacer = headingAbove?.top ?? firstWindowed?.top ?? 0
+  const headingSpacer = headingAbove
+    ? firstWindowed.top - (headingAbove.top + headingAbove.height)
+    : 0
   const bottomSpacer = lastWindowed ? rows.height - (lastWindowed.top + lastWindowed.height) : 0
 
   /** Scrolls `recordId`'s row into the viewport if it isn't already there —
@@ -362,8 +382,10 @@ export function TableView({
       const index = rows.indexByRecordId.get(recordId)
       if (!el || index === undefined) return
       const row = rows.items[index]
-      const above = Math.max(0, row.top - HEADER_HEIGHT)
-      const below = row.top + row.height - el.clientHeight
+      // `top` counts from below the column header, so that much is clear of it
+      // already; the rest is for a group heading stuck beneath.
+      const above = Math.max(0, row.top - GROUP_HEADER_HEIGHT)
+      const below = HEADER_HEIGHT + row.top + row.height - el.clientHeight
       const next = el.scrollTop > above ? above : el.scrollTop < below ? below : el.scrollTop
       if (next === el.scrollTop) return
       el.scrollTop = next
@@ -1016,7 +1038,14 @@ export function TableView({
   const toggleGroupCollapsed = (groupKey: string): void => {
     const next = new Set(collapsedGroups)
     if (next.has(groupKey)) next.delete(groupKey)
-    else next.add(groupKey)
+    else {
+      next.add(groupKey)
+      // Collapsed from partway down, by its stuck heading: go back to where
+      // the heading belongs, or the rows leaving would drop us in a later group.
+      const el = gridRef.current
+      const heading = rows.items.find((row) => row.kind === 'group' && row.key === groupKey)
+      if (el && heading && el.scrollTop > heading.top) el.scrollTop = heading.top
+    }
     patchConfig({ collapsedGroups: next.size > 0 ? [...next] : undefined })
   }
 
@@ -1147,6 +1176,8 @@ export function TableView({
       <div
         ref={gridRef}
         className="min-h-0 flex-1 overflow-auto"
+        // Tabbing to a control scrolls it clear of what's stuck to the top.
+        style={{ scrollPaddingTop: HEADER_HEIGHT + (groups ? GROUP_HEADER_HEIGHT : 0) }}
         // The summary bar sits outside this container so it stays pinned to the
         // bottom; keeping its scroll position in step is what lines its cells up
         // with the columns.
@@ -1246,11 +1277,13 @@ export function TableView({
                 />
               </tr>
             )}
-            {windowedRows.map((row) =>
+            {(headingAbove ? [headingAbove, ...windowedRows] : windowedRows).map((row) =>
               row.kind === 'group' ? (
                 <GroupHeadingRow
                   key={`group:${row.key}`}
                   group={row.group}
+                  extent={row.extent}
+                  spacer={row === headingAbove ? headingSpacer : 0}
                   collapsed={collapsedGroups.has(row.key)}
                   onToggle={() => toggleGroupCollapsed(row.key)}
                   colSpan={visibleFields.length + 2}
@@ -1620,36 +1653,59 @@ const TableRecordRow = memo(function TableRecordRow({
  *  window is computed from has to know how tall this is without measuring it. */
 const GroupHeadingRow = memo(function GroupHeadingRow({
   group,
+  extent,
+  spacer,
   collapsed,
   onToggle,
   colSpan
 }: {
   group: RecordGroup
+  /** Height of the whole group, which the heading sticks within. */
+  extent: number
+  /** Height of the group's rows left unrendered straight after the heading. */
+  spacer: number
   collapsed: boolean
   onToggle: () => void
   colSpan: number
 }): React.JSX.Element {
   const Icon = collapsed ? ChevronRight : ChevronDown
   return (
-    <tr className="border-b bg-muted/60">
-      <td colSpan={colSpan} className="h-8 border-b p-0">
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-expanded={!collapsed}
-          className="sticky left-0 inline-flex h-8 items-center gap-2 px-3 text-left hover:text-foreground"
-        >
-          <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-          {group.choice ? (
-            <ChoiceBadge choice={group.choice} />
-          ) : (
-            <span className="text-xs font-medium">{group.label}</span>
-          )}
-          <span className="text-xs tabular-nums text-muted-foreground">
-            {group.records.length}
-          </span>
-        </button>
-      </td>
-    </tr>
+    <>
+      <tr>
+        <td colSpan={colSpan} className="relative h-8 p-0">
+          {/* Laid over the group's rows: the heading sticks to the top of it,
+              and is pushed out by the next one as the group ends. */}
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-[5]" style={{ height: extent }}>
+            {/* Opaque, since rows pass beneath it. */}
+            <div
+              className="pointer-events-auto sticky h-8 border-b bg-[color-mix(in_oklch,var(--muted)_60%,var(--background))]"
+              style={{ top: HEADER_HEIGHT }}
+            >
+              <button
+                type="button"
+                onClick={onToggle}
+                aria-expanded={!collapsed}
+                className="sticky left-0 inline-flex h-full items-center gap-2 px-3 text-left hover:text-foreground"
+              >
+                <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                {group.choice ? (
+                  <ChoiceBadge choice={group.choice} />
+                ) : (
+                  <span className="text-xs font-medium">{group.label}</span>
+                )}
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {group.records.length}
+                </span>
+              </button>
+            </div>
+          </div>
+        </td>
+      </tr>
+      {spacer > 0 && (
+        <tr aria-hidden>
+          <td colSpan={colSpan} style={{ height: spacer }} className="p-0" />
+        </tr>
+      )}
+    </>
   )
 })
