@@ -213,8 +213,9 @@ export function CalendarView({
     <div className="flex h-full flex-col">
       <div className="@container flex h-10 shrink-0 items-center gap-2 border-b px-3">
         {/* In a narrow window this side scrolls, and never pushes the calendar's
-            own controls off the edge. */}
-        <div className="no-scrollbar flex h-full min-w-0 items-center gap-1 overflow-x-auto">
+            own controls off the edge. Padded so that it doesn't cut off the
+            focus ring of the buttons at its ends. */}
+        <div className="no-scrollbar -mx-1 flex h-full min-w-0 items-center gap-1 overflow-x-auto px-1">
           <GroupSelect
             fields={dateSources}
             value={dateSource?.id}
@@ -662,7 +663,8 @@ function CalendarDayGrid({
               <div
                 className={cn(
                   'flex min-h-0 flex-col gap-1',
-                  compactRange ? 'overflow-y-auto' : 'overflow-hidden'
+                  // Room for the cards' shadows, which scrolling would cut off.
+                  compactRange ? '-m-1 overflow-y-auto p-1' : 'overflow-hidden'
                 )}
               >
                 {visibleRecords.map((record) => (

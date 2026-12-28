@@ -269,7 +269,7 @@ const GalleryCard = memo(function GalleryCard({
       tabIndex={0}
       data-find-active={active ? 'true' : undefined}
       className={cn(
-        'overflow-hidden rounded-lg border bg-card shadow-xs outline-none transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring',
+        'scroll-m-2 overflow-hidden rounded-lg border bg-card shadow-xs outline-none transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring',
         accentColor && CARD_ACCENT_CLASSES[accentColor],
         // Cards otherwise stretch to their grid row, which is as tall as the
         // New record tile. A card that is nothing but its cover has no body to

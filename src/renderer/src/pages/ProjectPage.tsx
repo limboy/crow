@@ -466,7 +466,11 @@ function TableTabs({
 
   return (
     <div className="flex min-w-0 items-center gap-0.5">
-      <div ref={stripRef} className="no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto">
+      {/* Padded so that scrolling doesn't cut off a tab's focus outline. */}
+      <div
+        ref={stripRef}
+        className="no-scrollbar -m-1 flex min-w-0 scroll-px-1 items-center gap-0.5 overflow-x-auto p-1"
+      >
         {project.tables.map((table) => {
           const active = table.id === activeTableId
           return (
@@ -659,7 +663,11 @@ function ViewTabs({
       onContextMenu={(e) => e.preventDefault()}
       className="flex h-10 shrink-0 items-center gap-0.5 border-b px-3 select-none"
     >
-      <div ref={stripRef} className="no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto">
+      {/* Padded so that scrolling doesn't cut off a tab's focus outline. */}
+      <div
+        ref={stripRef}
+        className="no-scrollbar -m-1 flex min-w-0 scroll-px-1 items-center gap-0.5 overflow-x-auto p-1"
+      >
         {table.views.map((view) => {
           const Icon = VIEW_ICONS[view.type]
           const active = view.id === activeViewId

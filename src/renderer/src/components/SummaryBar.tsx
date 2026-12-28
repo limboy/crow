@@ -138,7 +138,7 @@ const SummaryCell = memo(function SummaryCell({
         <DropdownMenuTrigger
           render={
             <button
-              className="group flex h-full w-full items-center justify-end gap-1.5 px-2 transition-colors hover:bg-accent"
+              className="group flex h-full w-full items-center justify-end gap-1.5 px-2 outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
               title={active ? `${active.label}: ${text}` : 'Summary'}
             >
               {active ? (

@@ -115,7 +115,8 @@ export function ChartFigure({
               ' Records belonging to multiple categories are listed once.'}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex max-h-[60vh] flex-col gap-1 overflow-y-auto">
+        {/* Padded so that scrolling doesn't cut off a button's focus ring. */}
+        <div className="-m-1 flex max-h-[60vh] flex-col gap-1 overflow-y-auto p-1">
           {selectedRecords.length === 0 ? (
             <p className="py-4 text-center text-sm text-muted-foreground">
               No records in this group.
@@ -324,7 +325,7 @@ function ChartTable({
   onBucketClick: (bucket: ChartBucket) => void
 }): React.JSX.Element {
   return (
-    <div className="max-h-72 overflow-y-auto">
+    <div className="-mx-1 max-h-72 overflow-y-auto px-1">
       <table className="w-full text-xs">
         <thead className="sticky top-0 bg-card text-muted-foreground">
           <tr className="border-b">

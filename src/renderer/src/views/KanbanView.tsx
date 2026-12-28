@@ -394,7 +394,7 @@ function KanbanColumn({
         isOver && 'border-ring bg-accent'
       )}
     >
-      <div className="flex items-center gap-2 px-3 py-2.5">
+      <div className="flex items-center gap-2 px-3 pt-2.5 pb-1.5">
         {group.choice ? (
           <ChoiceBadge choice={group.choice} />
         ) : (
@@ -402,7 +402,9 @@ function KanbanColumn({
         )}
         <span className="text-xs tabular-nums text-muted-foreground">{group.records.length}</span>
       </div>
-      <div className="flex min-h-8 flex-col gap-2 overflow-y-auto px-2 pb-1">
+      {/* The padding is room for a card's focus and find rings, which are drawn
+          outside it and would be cut off where the list scrolls. */}
+      <div className="flex min-h-8 flex-col gap-2 overflow-y-auto px-2 py-1">
         {group.records.slice(0, count).map((record) => {
           const found = getFindCardState(find, record.id, findFields)
           return (
@@ -469,7 +471,7 @@ function DraggableCard(props: KanbanCardProps): React.JSX.Element {
       {...listeners}
       onKeyDown={onOpen && openOnKey(() => onOpen(props.record.id))}
       className={cn(
-        'rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'scroll-m-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring',
         isDragging && 'opacity-40'
       )}
     >
@@ -503,7 +505,7 @@ const KanbanCard = memo(function KanbanCard({
     <div
       data-find-active={active ? 'true' : undefined}
       className={cn(
-        'overflow-hidden rounded-md border bg-card shadow-xs transition-shadow hover:shadow-sm',
+        'scroll-m-2 overflow-hidden rounded-md border bg-card shadow-xs transition-shadow hover:shadow-sm',
         accentColor && CARD_ACCENT_CLASSES[accentColor],
         matched && 'ring-4 ring-find-match',
         active && 'ring-find-highlight',
