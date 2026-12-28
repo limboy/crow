@@ -42,7 +42,10 @@ export function createWindow(route = '/'): BrowserWindow {
     icon: iconPath,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: true
+      sandbox: true,
+      // Lists and grids stretch and spring back at their ends, as they do in
+      // other Mac apps. Electron leaves this off unless asked.
+      scrollBounce: true
     }
   })
 

@@ -162,10 +162,30 @@
   body,
   #root {
     height: 100%;
-    overflow-x: hidden;
+    /* Each view scrolls inside itself. If the page could scroll as well, the
+       whole window would bounce along with it (see scrollBounce in main). */
+    overflow: hidden;
   }
   ::selection {
     @apply bg-primary/10;
+  }
+  /* A scroll that starts at the end of a list is otherwise handed to the page,
+     which can't move, and nothing bounces. One axis at a time, so a Kanban
+     column still passes a sideways scroll on to its board. */
+  .overflow-auto,
+  .overflow-y-auto,
+  [data-slot='scroll-area-viewport'] {
+    overscroll-behavior-y: contain;
+  }
+  .overflow-auto,
+  .overflow-x-auto,
+  [data-slot='scroll-area-viewport'] {
+    overscroll-behavior-x: contain;
+  }
+  /* A list inside a longer one, like a chart's table on a dashboard, does hand
+     it on, or the pointer resting there would stop the dashboard scrolling. */
+  .overflow-y-auto .overflow-y-auto {
+    overscroll-behavior-y: auto;
   }
 }
 

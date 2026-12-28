@@ -169,8 +169,8 @@ export const TableCell = memo(function TableCell({
       {onOpenRecord && !editing && (
         <button
           type="button"
-          title="Open record"
-          aria-label="Open record"
+          title="View record"
+          aria-label="View record"
           // Kept out of the tab order so navigation stays cell by cell.
           tabIndex={-1}
           className="absolute top-1 right-1 hidden size-6 items-center justify-center rounded-md border bg-background text-muted-foreground shadow-xs group-hover/row:flex hover:text-foreground"

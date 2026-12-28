@@ -157,7 +157,7 @@ export function TableView({
   table: Table
   view: TableViewType
   update: TableUpdater
-  onOpenRecord: (recordId: string) => void
+  onOpenRecord: (recordId: string, editing?: boolean) => void
 }): React.JSX.Element {
   const config = view.config
   // Sorting and grouping by a relation field compares the labels of the
@@ -697,7 +697,8 @@ export function TableView({
       // meaningless once a sort reorders how rows actually display.
       const isSorted = config.sorts.length > 0
       const action = await window.api.showContextMenu([
-        { id: 'expand', label: 'Expand record' },
+        { id: 'view', label: 'View record' },
+        { id: 'edit', label: 'Edit record' },
         { id: 'sep-1', label: '', type: 'separator' },
         ...(isSorted
           ? []
@@ -719,8 +720,11 @@ export function TableView({
         case 'duplicate':
           update((p) => ops.duplicateRecord(p, record.id))
           break
-        case 'expand':
+        case 'view':
           onOpenRecord(record.id)
+          break
+        case 'edit':
+          onOpenRecord(record.id, true)
           break
         case 'delete':
           void deleteSingleRecord(record.id)

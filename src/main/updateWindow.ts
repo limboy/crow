@@ -82,7 +82,8 @@ export function showUpdateWindow(state: UpdateState): void {
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/update.js'),
-      sandbox: true
+      sandbox: true,
+      scrollBounce: true
     }
   })
   updateWin = win

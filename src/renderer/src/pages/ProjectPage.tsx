@@ -92,7 +92,8 @@ export interface ViewProps {
   table: Table
   view: View
   update: TableUpdater
-  onOpenRecord: (recordId: string) => void
+  /** Without `editing`, the record opens the way the view's records do. */
+  onOpenRecord: (recordId: string, editing?: boolean) => void
 }
 
 export default function ProjectPage(): React.JSX.Element {
@@ -117,6 +118,9 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
   // The record in the panel is the last of these; the ones before it are what
   // it was opened through, by following links, and what Back returns to.
   const [openRecords, setOpenRecords] = useState<RecordRef[]>([])
+  // Whether the panel is editing: undefined until something says, and again once
+  // the panel closes, for the view behind it to decide.
+  const [recordEditing, setRecordEditing] = useState<boolean>()
   const openRecord = useCallback(
     (ref: RecordRef) => setOpenRecords((prev) => [...prev, ref]),
     []
@@ -146,9 +150,15 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
   const update = useUpdateTable(id, activeTable?.id ?? '')
   const activeTableRef = activeTable?.id ?? ''
   const openFromView = useCallback(
-    (recordId: string) => setOpenRecords([{ tableId: activeTableRef, recordId }]),
+    (recordId: string, editing?: boolean) => {
+      setOpenRecords([{ tableId: activeTableRef, recordId }])
+      setRecordEditing(editing)
+    },
     [activeTableRef]
   )
+  // A table's cells are edited in place, so opening its records is for reading
+  // them. Elsewhere the panel is the only place to edit one.
+  const editing = recordEditing ?? activeView?.type !== 'table'
 
   // Records deleted since — here, by undo, or outside — drop out of the trail.
   const trail = openRecords.filter((ref) =>
@@ -263,9 +273,14 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
               table={sheetTable}
               view={sheetTable === activeTable ? activeView : undefined}
               recordId={shown?.recordId ?? null}
+              editing={editing}
+              onEditingChange={setRecordEditing}
               showTable={trail.length > 1 || sheetTable !== activeTable}
               onBack={trail.length > 1 ? () => setOpenRecords(trail.slice(0, -1)) : undefined}
-              onClose={() => setOpenRecords([])}
+              onClose={() => {
+                setOpenRecords([])
+                setRecordEditing(undefined)
+              }}
               update={updateSheet}
             />
           )}
@@ -279,7 +294,10 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
             activeViewId={activeView?.id}
             onSelectTable={setActiveTableId}
             onSelectView={selectTableView}
-            onOpenRecord={(tableId, recordId) => setOpenRecords([{ tableId, recordId }])}
+            onOpenRecord={(tableId, recordId) => {
+              setOpenRecords([{ tableId, recordId }])
+              setRecordEditing(undefined)
+            }}
           />
         </div>
       </RecordActionsContext.Provider>

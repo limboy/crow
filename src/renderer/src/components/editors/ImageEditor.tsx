@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { Download, FolderOpen, X } from 'lucide-react'
 import type { ImageAspectRatio } from '@shared/types'
+import { ImagePreviewDialog } from '@/components/ImagePreviewDialog'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { imageAspectRatioInfo } from '@/lib/imageAspect'
 import { useFileDrop } from '@/lib/useFileDrop'
@@ -112,32 +112,7 @@ export function ImageEditor({
         )}
       </div>
       {current && (
-        <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
-          <DialogContent
-            showCloseButton={false}
-            className="flex w-auto max-w-[calc(100%-2rem)] items-center justify-center border-none bg-transparent p-0 shadow-none ring-0 sm:max-w-[calc(100%-4rem)]"
-          >
-            <DialogTitle className="sr-only">Image preview</DialogTitle>
-            <img
-              src={current}
-              alt=""
-              className="max-h-[85vh] max-w-full cursor-zoom-out rounded-md object-contain"
-              onClick={() => setPreviewOpen(false)}
-            />
-            <DialogClose
-              render={
-                <Button
-                  variant="secondary"
-                  size="icon-sm"
-                  className="absolute top-2 right-2 rounded-full bg-black/60 text-white shadow-md hover:bg-black/80 hover:text-white"
-                />
-              }
-            >
-              <X />
-              <span className="sr-only">Close</span>
-            </DialogClose>
-          </DialogContent>
-        </Dialog>
+        <ImagePreviewDialog src={current} open={previewOpen} onOpenChange={setPreviewOpen} />
       )}
     </div>
   )
