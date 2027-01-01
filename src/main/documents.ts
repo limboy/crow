@@ -17,6 +17,7 @@ import type { Project, RecentDocument, SwitchDocumentResult } from '@shared/type
 import { BUNDLE_EXT, extractArchive } from './archive'
 import { isInTrash } from './locate'
 import { DATA_FILE, dataVersion } from './dataFile'
+import { readDocumentSummary } from './documentSummary'
 import {
   changedOutside,
   getProject,
@@ -968,6 +969,9 @@ export function registerDocumentIpc(): void {
   )
   ipcMain.handle('documents:path', (_e, id: string) => getDocumentPath(id))
   ipcMain.handle('documents:recent', () => getRecentDocuments())
+  ipcMain.handle('documents:summary', (_e, path: string) =>
+    readRecent().includes(path) ? readDocumentSummary(path) : null
+  )
   ipcMain.handle('documents:forgetRecent', (_e, path: string) => forgetRecentDocument(path))
   ipcMain.handle('documents:clearRecent', () => clearRecentDocuments())
   ipcMain.handle('documents:reveal', (_e, path: string) => revealRecentDocument(path))

@@ -6,6 +6,10 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 
 ## Unreleased
 
+- The welcome screen shows recent documents as cards, each with the first rows of its table, how many records it holds and when it was last edited.
+- Create a document, open one or add a folder straight from the welcome screen.
+- Dragging files over the welcome screen shows what dropping them there will do.
+
 ## 4.5.0 - 2026-12-28
 
 - Opening a record from a Kanban board, gallery, calendar or dashboard shows it read-only, as it does from a table, with an Edit button to change it. New cards still open ready to fill in.

@@ -443,6 +443,18 @@ export interface RecentDocument {
   displayPath: string
 }
 
+/** A glance at what's inside a document, for its card on the welcome screen. */
+export interface DocumentSummary {
+  updatedAt: string
+  tableCount: number
+  /** Records across all its tables. */
+  recordCount: number
+  /** The leading columns of its first table… */
+  fields: Field[]
+  /** …and their values in its first few records, one array per record. */
+  rows: unknown[][]
+}
+
 export interface WorkspaceDocumentItem {
   kind: 'document'
   /** Absolute path to the `.crow` document. */
@@ -553,6 +565,8 @@ export interface Api {
   /** Current on-disk path of an open document id, or null if not open. */
   getDocumentPath: (id: string) => Promise<string | null>
   getRecentDocuments: () => Promise<RecentDocument[]>
+  /** What's inside a recent document; null if it can't be read, or isn't recent. */
+  getDocumentSummary: (path: string) => Promise<DocumentSummary | null>
   /** Takes one document off the recent list; the file itself is left alone. */
   removeRecentDocument: (path: string) => Promise<void>
   /** Empties the recent list; the files themselves are left alone. */
