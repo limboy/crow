@@ -9,6 +9,7 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 - The welcome screen shows recent documents as cards, each with the first rows of its table, how many records it holds and when it was last edited.
 - Create a document, open one or add a folder straight from the welcome screen.
 - Dragging files over the welcome screen shows what dropping them there will do.
+- Previewing a document in Finder shows numbers and dates the way their columns are set to, such as 25% rather than 0.25, and leaves out formula columns, which were always empty there.
 
 ## 4.5.0 - 2026-12-28
 

@@ -55,9 +55,9 @@ struct CrowPreview {
   static func table(_ table: [String: Any], rows: Int, columns: Int) -> Table {
     let fields = (table["fields"] as? [[String: Any]]) ?? []
     let records = (table["records"] as? [[String: Any]]) ?? []
-    // Lookups and rollups are worked out by the app and never stored, so their
-    // columns would only ever look empty here.
-    let shown = fields.filter { !["lookup", "rollup"].contains($0["type"] as? String ?? "") }
+    // Lookups, rollups and formulas are worked out by the app and never stored,
+    // so their columns would only ever look empty here.
+    let shown = fields.filter { !["lookup", "rollup", "formula"].contains($0["type"] as? String ?? "") }
       .prefix(columns)
     return Table(
       name: table["name"] as? String ?? "Untitled",
@@ -85,7 +85,9 @@ struct CrowPreview {
     case "multiSelect": return .tags(((value as? [Any]) ?? []).compactMap(choice))
     case "checkbox": return .text((value as? Bool) == true ? "✓" : "")
     case "rating": return .text(String(repeating: "★", count: max(0, min(5, (value as? Int) ?? 0))))
-    case "number": return .text((value as? NSNumber)?.stringValue ?? "")
+    case "number":
+      return .text((value as? NSNumber).map { number($0, format: field["numberFormat"] as? [String: Any]) } ?? "")
+    case "date": return .text((value as? String).map { dateValue($0, format: field["dateFormat"] as? String) } ?? "")
     case "image": return .muted(value is String ? "Image" : "")
     case "audio": return .muted(value is String ? "Audio" : "")
     case "video":
@@ -107,6 +109,65 @@ struct CrowPreview {
     iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     guard let d = iso.date(from: s) ?? ISO8601DateFormatter().date(from: s) else { return nil }
     return d.formatted(date: .abbreviated, time: .shortened)
+  }
+
+  /// A number the way its field shows it: `formatNumberValue` in the app's
+  /// src/shared/cellValues.ts.
+  static func number(_ value: NSNumber, format: [String: Any]?) -> String {
+    guard let format else { return value.stringValue }
+    let n = value.doubleValue
+    let precision = (format["precision"] as? Double).flatMap { $0 >= 0 ? Int(min(6, $0)) : nil }
+    func text(_ n: Double, digits: ClosedRange<Int>, grouping: Bool = format["thousands"] as? Bool != false) -> String {
+      let f = NumberFormatter()
+      f.numberStyle = .decimal
+      f.usesGroupingSeparator = grouping
+      f.minimumFractionDigits = precision ?? digits.lowerBound
+      f.maximumFractionDigits = precision ?? digits.upperBound
+      f.roundingMode = .halfUp
+      return f.string(from: NSNumber(value: n)) ?? value.stringValue
+    }
+    switch format["style"] as? String {
+    case "currency":
+      return (n < 0 ? "-" : "") + (format["currency"] as? String ?? "$") + text(abs(n), digits: 2...2)
+    case "percent":
+      return text(n * 100, digits: 0...2) + "%"
+    case "progress":
+      let top = (format["progressMax"] as? Double).flatMap { $0 > 0 ? $0 : nil } ?? 100
+      return text(max(0, min(1, n / top)) * 100, digits: 0...0, grouping: false) + "%"
+    default:
+      return text(n, digits: 0...6)
+    }
+  }
+
+  /// A `date` cell, `yyyy-MM-dd` or `yyyy-MM-ddTHH:mm`, or two of them with a
+  /// slash between for a range. Anything else is shown as it is.
+  static func dateValue(_ value: String, format: String?) -> String {
+    let parts = value.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+    guard parts.count <= 2 else { return value }
+    let days = parts.compactMap { day($0, format: format) }
+    guard days.count == parts.count else { return value }
+    // A range written back to front still reads from start to end.
+    let inOrder = parts.count == 2 && parts[1] < parts[0] ? days.reversed() : days
+    return inOrder.joined(separator: " → ")
+  }
+
+  private static func day(_ value: String, format: String?) -> String? {
+    let hasTime = value.count == 16
+    guard hasTime || value.count == 10 else { return nil }
+    let parser = DateFormatter()
+    parser.locale = Locale(identifier: "en_US_POSIX")
+    parser.dateFormat = hasTime ? "yyyy-MM-dd'T'HH:mm" : "yyyy-MM-dd"
+    guard let date = parser.date(from: value) else { return nil }
+    guard let format else {
+      return date.formatted(date: .abbreviated, time: hasTime ? .shortened : .omitted)
+    }
+    let day = String(value.prefix(10))
+    let text = (format.hasPrefix("dash") ? day : day.replacingOccurrences(of: "-", with: "/"))
+      + (hasTime ? " " + value.suffix(5) : "")
+    guard hasTime, format.hasSuffix("Zone") else { return text }
+    let minutes = TimeZone.current.secondsFromGMT(for: date) / 60
+    let rest = abs(minutes) % 60
+    return text + " (GMT\(minutes < 0 ? "-" : "+")\(abs(minutes) / 60)\(rest == 0 ? "" : String(format: ":%02d", rest)))"
   }
 
   static let legacyNote = "This is an older single-file Crow document. Open it in Crow to convert it."
