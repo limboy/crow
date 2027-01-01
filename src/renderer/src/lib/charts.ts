@@ -95,14 +95,14 @@ export const CHART_DATE_GRAINS: ChartDateGrainInfo[] = [
 ]
 
 export const CHART_SORTS: { value: ChartSort; label: string }[] = [
-  { value: 'category', label: 'Category order' },
-  { value: 'valueDesc', label: 'Value, high to low' },
-  { value: 'valueAsc', label: 'Value, low to high' }
+  { value: 'category', label: 'Category Order' },
+  { value: 'valueDesc', label: 'Value, High to Low' },
+  { value: 'valueAsc', label: 'Value, Low to High' }
 ]
 
 export const CHART_SIZES: { value: ChartSize; label: string }[] = [
-  { value: 'half', label: 'Half width' },
-  { value: 'full', label: 'Full width' }
+  { value: 'half', label: 'Half Width' },
+  { value: 'full', label: 'Full Width' }
 ]
 
 /** Key of the bucket a chart folds its smallest categories into. */

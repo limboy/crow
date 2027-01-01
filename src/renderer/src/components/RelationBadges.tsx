@@ -86,7 +86,7 @@ export function RelationBadges({
                 tabIndex={0}
                 title={`Show all ${records.length} linked records`}
                 className={cn(
-                  'inline-flex cursor-pointer items-center rounded-md border border-dashed bg-muted/60 px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground',
+                  'inline-flex items-center rounded-[5px] border border-dashed bg-muted/60 px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground',
                   singleLine && 'shrink-0'
                 )}
               >

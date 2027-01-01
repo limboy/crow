@@ -16,23 +16,9 @@ import {
 } from 'lucide-react'
 import type { Project, Table, View, ViewType } from '@shared/types'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@/components/ui/dialog'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger
-} from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
+import { InlineRename } from '@/components/InlineRename'
 import { PageHeader } from '@/components/PageHeader'
 import { ProjectCommandPalette } from '@/components/ProjectSearchDialogs'
 import { RecordDialog } from '@/components/RecordDialog'
@@ -65,10 +51,12 @@ import {
 } from '@/lib/queries'
 import { renameCachedProject, retrySave } from '@/lib/saving'
 import { isMac } from '@/lib/format'
+import { useMenuCommand, useMenuViews } from '@/lib/menuCommands'
+import { showMenu, useMenuButton, type MenuEntry } from '@/lib/nativeMenu'
 import { useToday } from '@/lib/today'
 import { useRevealActive } from '@/lib/useRevealActive'
 import { useVideoPosterBackfill } from '@/lib/videoPoster'
-import { cn, isSubmitKey, isTextEntry } from '@/lib/utils'
+import { cn, isTextEntry } from '@/lib/utils'
 
 export const VIEW_ICONS: Record<ViewType, LucideIcon> = {
   table: Table2,
@@ -86,6 +74,9 @@ const VIEW_TYPE_LABELS: { type: ViewType; label: string }[] = [
   { type: 'calendar', label: 'Calendar' },
   { type: 'dashboard', label: 'Dashboard' }
 ]
+
+/** The same one every time, so that it isn't taken for a change. */
+const NO_VIEWS: View[] = []
 
 export interface ViewProps {
   projectId: string
@@ -106,7 +97,7 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
   const { data: project, isLoading } = useProject(id)
   const updateProject = useUpdateProject(id)
   const history = useProjectHistory(id)
-  useUndoRedoShortcuts(history)
+  useUndoRedo(history)
   // Videos the CLI added come without a cover; the app is what can decode one.
   const amendProject = useAmendProject(id)
   useVideoPosterBackfill(id, project, amendProject)
@@ -130,6 +121,7 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
     [openRecord, updateProject]
   )
   const { commandOpen, setCommandOpen } = useCommandShortcut()
+  useMenuCommand('search', () => setCommandOpen(true))
 
   // The document is named after its file, so Save As renames it.
   useEffect(
@@ -148,6 +140,13 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
   const activeView =
     activeTable?.views.find((v) => v.id === activeViewIds[activeTable.id]) ?? activeTable?.views[0]
   const update = useUpdateTable(id, activeTable?.id ?? '')
+
+  const stepTable = (by: 1 | -1) => (): void => {
+    const at = tables.findIndex((t) => t.id === activeTable?.id)
+    setActiveTableId(tables[(at + by + tables.length) % tables.length]?.id)
+  }
+  useMenuCommand('nextTable', tables.length > 1 ? stepTable(1) : undefined)
+  useMenuCommand('previousTable', tables.length > 1 ? stepTable(-1) : undefined)
   const activeTableRef = activeTable?.id ?? ''
   const openFromView = useCallback(
     (recordId: string, editing = false) => {
@@ -172,6 +171,8 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
     setActiveViewIds((prev) => ({ ...prev, [tableId]: viewId }))
   }
 
+  useMenuViews(activeTable?.views ?? NO_VIEWS, activeView?.id, selectView)
+
   if (isLoading) return <div className="h-full" />
   if (!project) {
     return (
@@ -188,13 +189,8 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
       <RecordActionsContext.Provider value={recordActions}>
         <div className="flex h-full flex-col">
           <PageHeader>
-            <span
-              title={project.name}
-              className="max-w-64 shrink-0 truncate px-1 text-sm font-semibold tracking-tight"
-            >
-              {project.name}
-            </span>
-            <Separator orientation="vertical" className="mx-1 !h-4 !self-center" />
+            <DocumentTitle name={project.name} />
+            <Separator orientation="vertical" className="mx-1.5 !h-4 !self-center" />
             <TableTabs
               project={project}
               activeTableId={activeTable?.id}
@@ -202,7 +198,6 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
               update={updateProject}
             />
             <div className="flex-1" />
-            <Separator orientation="vertical" className="mr-1 !h-4 !self-center" />
             <HistoryButtons history={history} />
           </PageHeader>
 
@@ -310,14 +305,14 @@ function SaveErrorBanner({ projectId }: { projectId: string }): React.JSX.Elemen
   return (
     <div
       role="alert"
-      className="flex shrink-0 items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-[13px]"
+      className="flex shrink-0 items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-sm"
     >
       <TriangleAlert className="size-4 shrink-0 text-destructive" />
       <span className="min-w-0 flex-1">
         <span className="font-medium">Your latest changes aren’t saved.</span> {error}
       </span>
       <Button variant="outline" size="sm" className="h-7" onClick={() => retrySave(projectId)}>
-        Try again
+        Try Again
       </Button>
     </div>
   )
@@ -351,9 +346,38 @@ function useCommandShortcut(): {
   return { commandOpen, setCommandOpen }
 }
 
-/** ⌘Z / ⇧⌘Z, plus Ctrl+Y where that's the convention. Bound on the document
- *  rather than a container so it works no matter which view is up. */
-function useUndoRedoShortcuts({ undo, redo }: ProjectHistory): void {
+/** The window's title. As in any document window, ⌘-click or right-click shows
+ *  the folders the document is in. */
+function DocumentTitle({ name }: { name: string }): React.JSX.Element {
+  return (
+    <span
+      title={name}
+      className="no-drag max-w-64 shrink-0 truncate text-[15px] font-semibold"
+      onClick={(e) => {
+        if (e.metaKey) void window.api.showDocumentPathMenu()
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        void window.api.showDocumentPathMenu()
+      }}
+    >
+      {name}
+    </span>
+  )
+}
+
+/** ⌘Z / ⇧⌘Z, plus Ctrl+Y where that's the convention, and the Edit menu. Bound
+ *  on the document rather than a container so it works no matter which view is
+ *  up. */
+function useUndoRedo({ undo, redo }: ProjectHistory): void {
+  // Chosen from the menu while typing, they're about the text.
+  const unlessTyping = (command: 'undo' | 'redo', run: () => void) => (): void => {
+    if (isTextEntry(document.activeElement)) document.execCommand(command)
+    else run()
+  }
+  useMenuCommand('undo', unlessTyping('undo', undo))
+  useMenuCommand('redo', unlessTyping('redo', redo))
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
       // Mid-composition (Pinyin, Kana, …) the keystroke belongs to the IME.
@@ -403,6 +427,85 @@ function HistoryButtons({ history }: { history: ProjectHistory }): React.JSX.Ele
   )
 }
 
+/** One tab in a strip: a table in the title bar, or a view under it. */
+function Tab({
+  name,
+  kind,
+  icon: Icon,
+  active,
+  onSelect,
+  onRename,
+  menu
+}: {
+  name: string
+  kind: 'table' | 'view'
+  icon?: LucideIcon
+  active: boolean
+  onSelect: () => void
+  onRename: (name: string) => void
+  /** What its menu offers after Rename, from its arrow or a right-click. */
+  menu: MenuEntry[]
+}): React.JSX.Element {
+  const [renaming, setRenaming] = useState(false)
+  const entries: MenuEntry[] = [{ label: 'Rename', run: () => setRenaming(true) }, ...menu]
+  const menuButton = useMenuButton(() => entries)
+
+  if (renaming) {
+    return (
+      <div data-active={active} className="flex h-7 shrink-0 items-center gap-1 px-1">
+        {Icon && <Icon className="size-3.5" />}
+        <InlineRename
+          name={name}
+          label={`Name of ${kind} ${name}`}
+          onDone={(next) => {
+            setRenaming(false)
+            if (next !== null) onRename(next)
+          }}
+        />
+      </div>
+    )
+  }
+
+  return (
+    <div
+      data-active={active}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        onSelect()
+        void showMenu(entries)
+      }}
+      className={cn(
+        'flex h-7 shrink-0 items-center rounded-md text-sm',
+        active
+          ? 'bg-foreground/8 font-medium'
+          : 'text-muted-foreground hover:bg-foreground/4 hover:text-foreground'
+      )}
+    >
+      <button
+        className={cn(
+          'flex h-full items-center gap-1.5 rounded-md pl-2.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
+          active ? 'pr-1' : 'pr-2.5'
+        )}
+        aria-current={active ? 'true' : undefined}
+        onClick={onSelect}
+        onDoubleClick={() => setRenaming(true)}
+      >
+        {Icon && <Icon className="size-3.5" />}
+        {name}
+      </button>
+      {active && (
+        <button
+          {...menuButton}
+          aria-label={`${name} ${kind} menu`}
+          className="flex h-full items-center rounded-r-md pr-2 pl-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:text-foreground"
+        >
+          <ChevronDown className="size-3" />
+        </button>
+      )}
+    </div>
+  )
+}
+
 function TableTabs({
   project,
   activeTableId,
@@ -414,14 +517,22 @@ function TableTabs({
   onSelect: (tableId: string) => void
   update: ProjectUpdater
 }): React.JSX.Element {
-  const [renameTable, setRenameTable] = useState<Table | null>(null)
-  const [renameValue, setRenameValue] = useState('')
   const stripRef = useRevealActive(activeTableId)
 
-  const startRename = (table: Table): void => {
-    setRenameValue(table.name)
-    setRenameTable(table)
-  }
+  const addTable = (): void =>
+    update((p) => {
+      const next = ops.addTable(p)
+      onSelect(next.tables[next.tables.length - 1].id)
+      return next
+    })
+
+  const duplicateTable = (table: Table): void =>
+    update((p) => {
+      const next = ops.duplicateTable(p, table.id)
+      const copy = next.tables[next.tables.findIndex((t) => t.id === table.id) + 1]
+      if (copy) onSelect(copy.id)
+      return next
+    })
 
   /** Keeps two imports of the same file from producing two identical tabs. */
   const availableTableName = (base: string): string => {
@@ -443,11 +554,14 @@ function TableTabs({
     onSelect(imported.id)
   }
 
+  useMenuCommand('newTable', addTable)
+  useMenuCommand('importCsv', () => void importCsv())
+
   const confirmDeleteTable = async (table: Table): Promise<void> => {
     const confirmed = await window.api.showConfirmDialog({
-      title: `Delete "${table.name}"?`,
-      message: `Delete "${table.name}"?`,
-      detail: `This permanently deletes the table, its fields and views, and all ${table.records.length} of its records.`,
+      title: `Delete “${table.name}”?`,
+      message: `Delete “${table.name}”?`,
+      detail: `This deletes the table, its fields and views, and all ${table.records.length} of its records. You can undo this until the document is closed.`,
       confirmLabel: 'Delete',
       cancelLabel: 'Cancel',
       destructive: true
@@ -458,12 +572,6 @@ function TableTabs({
     update((p) => ops.deleteTable(p, table.id))
   }
 
-  const commitRename = (): void => {
-    const name = renameValue.trim()
-    if (renameTable && name) update((p) => ops.renameTable(p, renameTable.id, name))
-    setRenameTable(null)
-  }
-
   return (
     <div className="flex min-w-0 items-center gap-0.5">
       {/* Padded so that scrolling doesn't cut off a tab's focus outline. */}
@@ -471,116 +579,39 @@ function TableTabs({
         ref={stripRef}
         className="no-scrollbar -m-1 flex min-w-0 scroll-px-1 items-center gap-0.5 overflow-x-auto p-1"
       >
-        {project.tables.map((table) => {
-          const active = table.id === activeTableId
-          return (
-            <div
-              key={table.id}
-              data-active={active}
-              className={cn(
-                'flex h-7 shrink-0 items-center rounded-md text-[13px] transition-colors',
-                active ? 'bg-accent font-medium' : 'text-muted-foreground hover:bg-accent/50'
-              )}
-            >
-              <button
-                className={cn('flex h-full items-center pl-2', active ? 'pr-0.5' : 'pr-2')}
-                aria-current={active ? 'true' : undefined}
-                onClick={() => onSelect(table.id)}
-                onDoubleClick={() => startRename(table)}
-              >
-                {table.name}
-              </button>
-              {active && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <button
-                        aria-label={`${table.name} table menu`}
-                        className="flex h-full items-center rounded-r-md px-1 hover:bg-accent"
-                      >
-                        <ChevronDown className="size-3 text-muted-foreground" />
-                      </button>
-                    }
-                  />
-                  <DropdownMenuContent align="start">
-                    <DropdownMenuItem onClick={() => startRename(table)}>
-                      Rename table
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() =>
-                        update((p) => {
-                          const next = ops.duplicateTable(p, table.id)
-                          const copy = next.tables[next.tables.findIndex((t) => t.id === table.id) + 1]
-                          if (copy) onSelect(copy.id)
-                          return next
-                        })
-                      }
-                    >
-                      Duplicate table
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onClick={() => void importCsv()}>
-                      Import CSV…
-                    </DropdownMenuItem>
-                    {/* A project always keeps at least one table. */}
-                    {project.tables.length > 1 && (
-                      <>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onClick={() => void confirmDeleteTable(table)}
-                        >
-                          Delete table
-                        </DropdownMenuItem>
-                      </>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-            </div>
-          )
-        })}
+        {project.tables.map((table) => (
+          <Tab
+            key={table.id}
+            name={table.name}
+            kind="table"
+            active={table.id === activeTableId}
+            onSelect={() => onSelect(table.id)}
+            onRename={(name) => update((p) => ops.renameTable(p, table.id, name))}
+            menu={[
+              { label: 'Duplicate', run: () => duplicateTable(table) },
+              '-',
+              { label: 'Import CSV…', run: () => void importCsv() },
+              '-',
+              // A project always keeps at least one table.
+              project.tables.length > 1 && {
+                label: 'Delete…',
+                run: () => void confirmDeleteTable(table)
+              }
+            ]}
+          />
+        ))}
       </div>
 
       <Button
         variant="ghost"
         size="icon"
-        className="size-7 shrink-0 text-muted-foreground"
-        title="Add table"
-        onClick={() =>
-          update((p) => {
-            const next = ops.addTable(p)
-            onSelect(next.tables[next.tables.length - 1].id)
-            return next
-          })
-        }
+        className="text-muted-foreground"
+        title={`New Table (${isMac ? '⇧⌘N' : 'Ctrl+Shift+N'})`}
+        onClick={addTable}
       >
         <Plus />
-        <span className="sr-only">Add table</span>
+        <span className="sr-only">New Table</span>
       </Button>
-
-      <Dialog open={renameTable !== null} onOpenChange={(open) => !open && setRenameTable(null)}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Rename table</DialogTitle>
-          </DialogHeader>
-          <Input
-            autoFocus
-            value={renameValue}
-            onFocus={(e) => e.target.select()}
-            onChange={(e) => setRenameValue(e.target.value)}
-            onKeyDown={(e) => isSubmitKey(e) && commitRename()}
-          />
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setRenameTable(null)}>
-              Cancel
-            </Button>
-            <Button disabled={!renameValue.trim()} onClick={commitRename}>
-              Save
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   )
 }
@@ -596,8 +627,6 @@ function ViewTabs({
   onSelect: (viewId: string) => void
   update: TableUpdater
 }): React.JSX.Element {
-  const [renameView, setRenameView] = useState<View | null>(null)
-  const [renameValue, setRenameValue] = useState('')
   const stripRef = useRevealActive(activeViewId)
   // Relation columns export as the labels of the records they link to, which
   // live in a sibling table.
@@ -635,21 +664,13 @@ function ViewTabs({
     await window.api.exportCsv(name, serializeDelimited(csvRows(fields, records, tables), ','))
   }
 
-  const startRename = (view: View): void => {
-    setRenameValue(view.name)
-    setRenameView(view)
-  }
-
-  const commitRename = (): void => {
-    const name = renameValue.trim()
-    if (renameView && name) update((t) => ops.renameView(t, renameView.id, name))
-    setRenameView(null)
-  }
+  const activeView = table.views.find((view) => view.id === activeViewId)
+  useMenuCommand('exportCsv', activeView && (() => void exportCsv(activeView)))
 
   const confirmDeleteView = async (view: View): Promise<void> => {
     const confirmed = await window.api.showConfirmDialog({
-      title: `Delete "${view.name}"?`,
-      message: `Delete "${view.name}"?`,
+      title: `Delete “${view.name}”?`,
+      message: `Delete “${view.name}”?`,
       detail: 'This removes the view and its filters, sorts, and layout. Records aren’t affected.',
       confirmLabel: 'Delete',
       cancelLabel: 'Cancel',
@@ -658,131 +679,60 @@ function ViewTabs({
     if (confirmed) update((t) => ops.deleteView(t, view.id))
   }
 
+  const addMenu = useMenuButton(() =>
+    VIEW_TYPE_LABELS.map(({ type, label }) => ({
+      label,
+      run: () =>
+        update((t) => {
+          const next = ops.addView(t, type)
+          onSelect(next.views[next.views.length - 1].id)
+          return next
+        })
+    }))
+  )
+
   return (
     <div
       onContextMenu={(e) => e.preventDefault()}
-      className="flex h-10 shrink-0 items-center gap-0.5 border-b px-3 select-none"
+      className="flex h-8 shrink-0 items-center gap-0.5 px-3"
     >
       {/* Padded so that scrolling doesn't cut off a tab's focus outline. */}
       <div
         ref={stripRef}
         className="no-scrollbar -m-1 flex min-w-0 scroll-px-1 items-center gap-0.5 overflow-x-auto p-1"
       >
-        {table.views.map((view) => {
-          const Icon = VIEW_ICONS[view.type]
-          const active = view.id === activeViewId
-          return (
-            <div
-              key={view.id}
-              data-active={active}
-              className={cn(
-                'flex h-7 shrink-0 items-center rounded-md text-[13px] transition-colors',
-                active ? 'bg-accent font-medium' : 'text-muted-foreground hover:bg-accent/50'
-              )}
-            >
-              <button
-                className={cn('flex h-full items-center gap-1.5 pl-2', active ? 'pr-0.5' : 'pr-2')}
-                aria-current={active ? 'true' : undefined}
-                onClick={() => onSelect(view.id)}
-                onDoubleClick={() => startRename(view)}
-              >
-                <Icon className="size-3.5" />
-                {view.name}
-              </button>
-              {active && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <button
-                        aria-label={`${view.name} view menu`}
-                        className="flex h-full items-center rounded-r-md px-1 hover:bg-accent"
-                      >
-                        <ChevronDown className="size-3 text-muted-foreground" />
-                      </button>
-                    }
-                  />
-                  <DropdownMenuContent align="start">
-                    <DropdownMenuItem onClick={() => startRename(view)}>
-                      Rename view
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onClick={() => void exportCsv(view)}>
-                      Export CSV…
-                    </DropdownMenuItem>
-                    {view.id !== defaultViewId && (
-                      <>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem variant="destructive" onClick={() => void confirmDeleteView(view)}>
-                          Delete view
-                        </DropdownMenuItem>
-                      </>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-            </div>
-          )
-        })}
+        {table.views.map((view) => (
+          <Tab
+            key={view.id}
+            name={view.name}
+            kind="view"
+            icon={VIEW_ICONS[view.type]}
+            active={view.id === activeViewId}
+            onSelect={() => onSelect(view.id)}
+            onRename={(name) => update((t) => ops.renameView(t, view.id, name))}
+            menu={[
+              '-',
+              { label: 'Export as CSV…', run: () => void exportCsv(view) },
+              '-',
+              view.id !== defaultViewId && {
+                label: 'Delete…',
+                run: () => void confirmDeleteView(view)
+              }
+            ]}
+          />
+        ))}
       </div>
 
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7 shrink-0 text-muted-foreground"
-              title="Add view"
-            >
-              <Plus />
-              <span className="sr-only">Add view</span>
-            </Button>
-          }
-        />
-        <DropdownMenuContent align="start">
-          {VIEW_TYPE_LABELS.map(({ type, label }) => {
-            const Icon = VIEW_ICONS[type]
-            return (
-              <DropdownMenuItem
-                key={type}
-                onClick={() =>
-                  update((t) => {
-                    const next = ops.addView(t, type)
-                    onSelect(next.views[next.views.length - 1].id)
-                    return next
-                  })
-                }
-              >
-                <Icon />
-                {label}
-              </DropdownMenuItem>
-            )
-          })}
-        </DropdownMenuContent>
-      </DropdownMenu>
-
-      <Dialog open={renameView !== null} onOpenChange={(open) => !open && setRenameView(null)}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Rename view</DialogTitle>
-          </DialogHeader>
-          <Input
-            autoFocus
-            value={renameValue}
-            onFocus={(e) => e.target.select()}
-            onChange={(e) => setRenameValue(e.target.value)}
-            onKeyDown={(e) => isSubmitKey(e) && commitRename()}
-          />
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setRenameView(null)}>
-              Cancel
-            </Button>
-            <Button disabled={!renameValue.trim()} onClick={commitRename}>
-              Save
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <Button
+        {...addMenu}
+        variant="ghost"
+        size="icon"
+        className="text-muted-foreground"
+        title="New View"
+      >
+        <Plus />
+        <span className="sr-only">New View</span>
+      </Button>
     </div>
   )
 }

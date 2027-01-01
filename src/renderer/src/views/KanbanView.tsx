@@ -183,12 +183,12 @@ export function KanbanView({
               value={undefined}
               onChange={(fieldId) => patchConfig({ groupByFieldId: fieldId })}
               label="Group"
-              noneLabel="No grouping"
+              noneLabel="None"
             />
           ) : (
             <Button variant="outline" size="sm" onClick={() => setAddFieldOpen(true)}>
               <CircleChevronDown data-slot="icon" />
-              Add a single-select field
+              Add Single Select Field…
             </Button>
           )}
         </div>
@@ -306,13 +306,13 @@ function Toolbar({
 }): React.JSX.Element {
   return (
     <>
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b px-3">
+      <div className="flex h-10 shrink-0 items-center gap-0.5 border-b px-3">
         <GroupSelect
           fields={selectFields}
           value={config.groupByFieldId}
           onChange={(groupByFieldId) => patchConfig({ groupByFieldId })}
           label="Group"
-          noneLabel="No grouping"
+          noneLabel="None"
         />
         {imageFields.length > 0 && (
           <ImageFieldSelect
@@ -426,7 +426,7 @@ function KanbanColumn({
         {count < group.records.length && <div ref={sentinelRef} className="h-px shrink-0" />}
       </div>
       <button
-        className="mx-2 mb-2 flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        className="mx-2 mb-2 flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         onClick={onAddCard}
       >
         <Plus className="size-3.5" />
@@ -528,7 +528,7 @@ const KanbanCard = memo(function KanbanCard({
         </div>
       )}
       <div className="p-2.5">
-        <div className={cn('text-[13px] font-medium', !title && 'text-muted-foreground')}>
+        <div className={cn('text-sm font-medium', !title && 'text-muted-foreground')}>
           {title || 'Untitled'}
         </div>
         {detailFields.length > 0 && (

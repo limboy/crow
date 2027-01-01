@@ -20,6 +20,7 @@ import type {
   WorkspaceTrashResult
 } from '@shared/types'
 import { clearHistory } from '@/lib/history'
+import { useMenuCommand, useMenuSidebar } from '@/lib/menuCommands'
 import { releaseDocument } from '@/lib/saving'
 
 const SIDEBAR_OPEN_KEY = 'crow.sidebar.open'
@@ -140,8 +141,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
     }
   }, [standalone])
 
-  // View → Toggle Sidebar (⌘\ / Ctrl+\) from native menu.
-  useEffect(() => window.api.onToggleSidebar(toggleSidebar), [toggleSidebar])
+  useMenuCommand('toggleSidebar', toggleSidebar)
+  useMenuSidebar(sidebarOpen)
 
   // Track the current window's open document path so the active item highlights.
   useEffect(() => {
@@ -185,8 +186,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
 
   const switchToDocument = useCallback(
     async (path: string): Promise<SwitchDocumentResult> => {
-      // Let any active inline cell editor commit on blur before flushing.
-      if (document.activeElement instanceof HTMLElement) {
+      // Let any active inline cell editor commit on blur before flushing. A
+      // clicked sidebar row took the focus from it already, and keeps it so the
+      // arrow keys carry on from there.
+      if (
+        document.activeElement instanceof HTMLElement &&
+        !document.activeElement.matches('[data-sidebar-item]')
+      ) {
         document.activeElement.blur()
         await Promise.resolve()
       }

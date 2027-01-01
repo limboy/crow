@@ -23,7 +23,7 @@ export function GroupSelect({
   onChange,
   label = 'Group',
   icon = Rows3,
-  noneLabel = 'No grouping',
+  noneLabel = 'None',
   allowNone = true,
   children
 }: {
@@ -55,8 +55,8 @@ export function GroupSelect({
           onValueChange={(next) => onChange(next === NONE_VALUE ? undefined : (next as string))}
         >
           <DropdownMenuGroup>
-            <DropdownMenuLabel className="text-xs text-muted-foreground">
-              {label} by
+            <DropdownMenuLabel>
+              {label} By
             </DropdownMenuLabel>
             {fields.map((field) => {
               const info = fieldTypeInfo(field.type)
@@ -74,7 +74,6 @@ export function GroupSelect({
               <DropdownMenuRadioItem
                 value={NONE_VALUE}
                 closeOnClick
-                className="text-muted-foreground"
               >
                 {noneLabel}
               </DropdownMenuRadioItem>

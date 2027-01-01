@@ -116,7 +116,7 @@ export function GalleryView({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b px-3">
+      <div className="flex h-10 shrink-0 items-center gap-0.5 border-b px-3">
         {imageFields.length > 0 ? (
           <ImageFieldSelect
             fields={imageFields}
@@ -125,17 +125,17 @@ export function GalleryView({
             onFieldChange={(coverFieldId) => patchConfig({ coverFieldId })}
             onAspectRatioChange={(imageAspectRatio) => patchConfig({ imageAspectRatio })}
             label="Cover"
-            noneLabel="No cover image"
+            noneLabel="None"
           />
         ) : (
           <Button
             variant="ghost"
             size="sm"
-            className="h-7 gap-1.5 px-2 text-[13px] font-normal text-muted-foreground"
+            className="h-7 gap-1.5 px-2 text-sm font-normal text-muted-foreground"
             onClick={() => setAddFieldOpen(true)}
           >
             <ImageIcon className="size-3.5" />
-            Add an image field for covers
+            Add Image Field for Covers…
           </Button>
         )}
         <FieldsPopover
@@ -203,7 +203,7 @@ export function GalleryView({
             onClick={addRecord}
           >
             <Plus className="size-4" />
-            New record
+            New Record
           </button>
         </div>
       </div>
@@ -305,7 +305,7 @@ const GalleryCard = memo(function GalleryCard({
             <div className="mt-2 flex flex-col gap-1.5">
               {detailFields.map((field) => (
                 <div key={field.id} className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground/70">
+                  <span className="text-[11px] font-medium text-muted-foreground/70">
                     {field.name}
                   </span>
                   <div className="flex text-xs">

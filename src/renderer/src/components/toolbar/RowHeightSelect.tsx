@@ -23,11 +23,11 @@ export function RowHeightSelect({
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<ToolbarButton icon={active.icon} label="Row height" />} />
+      <DropdownMenuTrigger render={<ToolbarButton icon={active.icon} label="Row Height" />} />
       <DropdownMenuContent align="start" className="w-44">
         <DropdownMenuGroup>
           <DropdownMenuLabel className="text-xs text-muted-foreground">
-            Row height
+            Row Height
           </DropdownMenuLabel>
           <DropdownMenuRadioGroup
             value={active.value}

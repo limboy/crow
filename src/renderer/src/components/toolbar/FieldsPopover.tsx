@@ -102,7 +102,7 @@ export function FieldsPopover({
                 <label
                   key={field.id}
                   className={cn(
-                    'flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm',
+                    'flex items-center gap-2 rounded-[6px] px-2 py-1 text-sm',
                     locked ? 'text-muted-foreground' : 'hover:bg-accent'
                   )}
                 >
@@ -130,7 +130,7 @@ export function FieldsPopover({
               className="h-7 flex-1 text-xs text-muted-foreground"
               onClick={() => onChange([])}
             >
-              Show all
+              Show All
             </Button>
             <Button
               variant="ghost"
@@ -140,7 +140,7 @@ export function FieldsPopover({
                 onChange(fields.filter((f) => f.id !== lockedFieldId).map((f) => f.id))
               }
             >
-              Hide all
+              Hide All
             </Button>
           </div>
         )}

@@ -4,16 +4,6 @@ import type { Field, Table, RecordRow, SortRule, View } from '@shared/types'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle
-} from '@/components/ui/alert-dialog'
 import type { AudioPlayback } from '@/components/AudioPlayer'
 import { ChoiceBadge } from '@/components/ChoiceBadge'
 import { FieldDialog } from '@/components/FieldDialog'
@@ -185,7 +175,6 @@ export function TableView({
     insertIndex?: number
     insertViewIndex?: number
   } | null>(null)
-  const [deleteFieldTarget, setDeleteFieldTarget] = useState<Field | null>(null)
   const [selectedCell, setSelectedCell] = useState<CellAddress | null>(null)
   const [editingCell, setEditingCell] = useState<EditingCell | null>(null)
   const [previewCell, setPreviewCell] = useState<CellAddress | null>(null)
@@ -721,6 +710,22 @@ export function TableView({
     update((p) => changeField(p, field, tables).table)
   }
 
+  const confirmDeleteField = async (field: Field): Promise<void> => {
+    const linked = tables.find((candidate) => candidate.id === field.relation?.tableId)?.name
+    const confirmed = await window.api.showConfirmDialog({
+      title: `Delete “${field.name}”?`,
+      message: `Delete “${field.name}”?`,
+      detail:
+        field.type === 'relation'
+          ? `This also removes its paired field from ${linked ? `“${linked}”` : 'the linked table'}.`
+          : 'This removes the field and its values from every record.',
+      confirmLabel: 'Delete',
+      cancelLabel: 'Cancel',
+      destructive: true
+    })
+    if (confirmed) update((p) => ops.deleteField(p, field.id))
+  }
+
   const deleteSingleRecord = useCallback(
     async (recordId: string): Promise<void> => {
       if (!(await confirmDeleteRecords())) return
@@ -736,18 +741,18 @@ export function TableView({
       // meaningless once a sort reorders how rows actually display.
       const isSorted = config.sorts.length > 0
       const action = await window.api.showContextMenu([
-        { id: 'view', label: 'View record' },
-        { id: 'edit', label: 'Edit record' },
+        { id: 'view', label: 'View Record' },
+        { id: 'edit', label: 'Edit Record' },
         { id: 'sep-1', label: '', type: 'separator' },
         ...(isSorted
           ? []
           : [
-              { id: 'insert-above', label: 'Insert record above' },
-              { id: 'insert-below', label: 'Insert record below' }
+              { id: 'insert-above', label: 'Insert Record Above' },
+              { id: 'insert-below', label: 'Insert Record Below' }
             ]),
-        { id: 'duplicate', label: 'Duplicate record' },
+        { id: 'duplicate', label: 'Duplicate Record' },
         { id: 'sep-2', label: '', type: 'separator' },
-        { id: 'delete', label: 'Delete record', danger: true }
+        { id: 'delete', label: 'Delete Record…', danger: true }
       ])
       switch (action) {
         case 'insert-above':
@@ -1087,7 +1092,7 @@ export function TableView({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b px-3">
+      <div className="flex h-10 shrink-0 items-center gap-0.5 border-b px-3">
         <FieldsPopover
           fields={viewFields}
           hiddenFieldIds={config.hiddenFieldIds}
@@ -1118,10 +1123,10 @@ export function TableView({
               <DropdownMenuItem
                 onClick={() => patchConfig({ collapsedGroups: groups.map((g) => g.key) })}
               >
-                Collapse all groups
+                Collapse All Groups
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => patchConfig({ collapsedGroups: undefined })}>
-                Expand all groups
+                Expand All Groups
               </DropdownMenuItem>
             </>
           )}
@@ -1161,7 +1166,6 @@ export function TableView({
               <Button
                 variant="destructive"
                 size="sm"
-                className="h-7 gap-1.5 px-2 text-[13px] font-normal"
                 onClick={() => void deleteSelectedRows()}
               >
                 <Trash2 className="size-3.5" />
@@ -1239,7 +1243,7 @@ export function TableView({
                   }
                   onFreezeToHere={() => patchConfig({ frozenColumns: columnIndex + 1 })}
                   onUnfreeze={() => patchConfig({ frozenColumns: 0 })}
-                  onDelete={table.fields.length > 1 ? () => setDeleteFieldTarget(field) : undefined}
+                  onDelete={table.fields.length > 1 ? () => void confirmDeleteField(field) : undefined}
                   onResizeStart={startResize(field.id)}
                   headerRef={(el) => {
                     if (el) headerRefs.current.set(field.id, el)
@@ -1258,9 +1262,9 @@ export function TableView({
                   data columns above never get stretched or squeezed to compensate. */}
               <th className="h-8 border-b p-0 text-left">
                 <button
-                  className="flex h-full w-11 items-center justify-center text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground"
+                  className="flex h-full w-11 items-center justify-center text-muted-foreground outline-none hover:text-foreground"
                   onClick={() => setFieldDialog({})}
-                  title="Add field"
+                  title="New Field"
                 >
                   <Plus className="size-4" />
                 </button>
@@ -1360,13 +1364,13 @@ export function TableView({
             <tr>
               <td colSpan={visibleFields.length + 2} className="p-0">
                 <button
-                  className="flex h-9 w-full items-center px-3 text-[13px] text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
+                  className="flex h-9 w-full items-center px-3 text-sm text-muted-foreground hover:bg-muted/40 hover:text-foreground"
                   onClick={() => update((p) => ops.addRecord(p))}
                 >
                   {/* Stays put when the table is scrolled sideways. */}
                   <span className="sticky left-3 flex items-center gap-1.5">
                     <Plus className="size-3.5" />
-                    New record
+                    New Record
                   </span>
                 </button>
               </td>
@@ -1405,7 +1409,7 @@ export function TableView({
           <>
             <div
               aria-hidden
-              className="pointer-events-none fixed z-50 flex h-8 items-center gap-1.5 rounded-md border bg-popover px-2 text-[13px] font-medium text-foreground shadow-md opacity-95"
+              className="pointer-events-none fixed z-50 flex h-8 items-center gap-1.5 rounded-md border bg-popover px-2 text-sm font-medium text-foreground shadow-md opacity-95"
               style={{
                 top: columnDrag.gridTop,
                 left: ghostLeft,
@@ -1438,37 +1442,6 @@ export function TableView({
         sampleRecord={table.records[0]}
         onSubmit={(field) => void submitField(field)}
       />
-
-      <AlertDialog
-        open={deleteFieldTarget !== null}
-        onOpenChange={(open) => !open && setDeleteFieldTarget(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete “{deleteFieldTarget?.name}”?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {deleteFieldTarget?.type === 'relation'
-                ? `This also removes its paired field from “${
-                    tables.find((candidate) => candidate.id === deleteFieldTarget.relation?.tableId)
-                      ?.name ?? 'the linked table'
-                  }”.`
-                : 'This removes the field and its values from every record.'}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-white hover:bg-destructive/90"
-              onClick={() => {
-                if (deleteFieldTarget) update((p) => ops.deleteField(p, deleteFieldTarget.id))
-                setDeleteFieldTarget(null)
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   )
 }

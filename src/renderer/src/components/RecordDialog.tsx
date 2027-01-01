@@ -81,7 +81,7 @@ export function RecordDialog({
   const content = record && (
     <>
       <DialogHeader className="shrink-0 gap-0.5 p-4 pb-3">
-        <div className="flex min-h-8 min-w-0 items-center gap-1.5 pr-31">
+        <div className="flex min-h-7 min-w-0 items-center gap-1.5 pr-28">
           {onBack && (
             <Button
               variant="ghost"
@@ -94,7 +94,7 @@ export function RecordDialog({
               <span className="sr-only">Back</span>
             </Button>
           )}
-          <DialogTitle className="truncate leading-normal">{title || 'Untitled record'}</DialogTitle>
+          <DialogTitle className="truncate">{title || 'Untitled record'}</DialogTitle>
         </div>
         {showTable && (
           <DialogDescription className="truncate text-xs">{table.name}</DialogDescription>
@@ -153,7 +153,7 @@ export function RecordDialog({
         </div>
       </ScrollArea>
       <Separator />
-      <div className="flex min-h-16 shrink-0 items-center justify-between p-4">
+      <div className="flex min-h-12 shrink-0 items-center justify-between px-4 py-2.5">
         <span className="text-xs text-muted-foreground">
           Created {' '}
           {new Date(record.createdAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}
@@ -166,7 +166,7 @@ export function RecordDialog({
             onClick={() => void deleteRecord(record.id)}
           >
             <Trash2 data-slot="icon" />
-            Delete record
+            Delete Record…
           </Button>
         )}
       </div>
@@ -175,7 +175,7 @@ export function RecordDialog({
       <Button
         variant="outline"
         size="sm"
-        className="absolute top-4 right-13"
+        className="absolute top-3.5 right-12"
         onClick={() => onEditingChange(!editing)}
       >
         {editing ? <Check data-slot="icon" /> : <Pencil data-slot="icon" />}
@@ -195,11 +195,7 @@ export function RecordDialog({
         // Editing starts in the first field. With nothing to fill in, focus
         // would land on the first link instead, and scroll down to reach it.
         initialFocus={editing ? undefined : popupRef}
-        // Dimmed without the usual blur: the blur is redrawn from the whole view
-        // for as long as the record scrolls over it, and is the suspect in the
-        // popup and its backdrop dropping out for a frame while it does.
-        overlayProps={{ className: 'bg-black/25 supports-backdrop-filter:backdrop-blur-none' }}
-        className="flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[720px]"
+        className="flex max-h-[85vh] flex-col gap-0 overflow-hidden bg-card p-0 sm:max-w-[720px]"
       >
         {content ?? lastContent.current}
       </DialogContent>

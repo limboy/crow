@@ -71,6 +71,10 @@ import { cn, openOnKey } from '@/lib/utils'
 type CalendarViewType = Extract<View, { type: 'calendar' }>
 type CalendarMode = NonNullable<CalendarViewType['config']['mode']>
 
+/** Today's date where it's a button: on a red disc, as in Calendar. */
+const TODAY_BUTTON =
+  'bg-today font-semibold text-white hover:bg-today hover:text-white active:bg-today'
+
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const WEEK_STARTS_ON = { weekStartsOn: 1 } as const
 
@@ -221,25 +225,24 @@ export function CalendarView({
             value={dateSource?.id}
             onChange={(dateFieldId) => patchConfig({ dateFieldId })}
             label="Date"
-        icon={CalendarDays}
-        allowNone={false}
-      >
-        {dateFields.length === 0 && (
-          <>
-            <DropdownMenuItem onClick={() => setAddFieldOpen(true)}>
-              <Plus />
-              Add date field
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-          </>
-        )}
-        <DropdownMenuCheckboxItem
-          checked={showHours}
-          onCheckedChange={(checked) => patchConfig({ showHours: checked === true })}
-        >
-          Show hours
-        </DropdownMenuCheckboxItem>
-      </GroupSelect>
+            icon={CalendarDays}
+            allowNone={false}
+          >
+            {dateFields.length === 0 && (
+              <>
+                <DropdownMenuItem onClick={() => setAddFieldOpen(true)}>
+                  Add Date Field…
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            )}
+            <DropdownMenuCheckboxItem
+              checked={showHours}
+              onCheckedChange={(checked) => patchConfig({ showHours: checked === true })}
+            >
+              Show Hours
+            </DropdownMenuCheckboxItem>
+          </GroupSelect>
           {mode !== 'month' && !showHours && imageFields.length > 0 && (
             <ImageFieldSelect
               fields={imageFields}
@@ -285,12 +288,12 @@ export function CalendarView({
 
         <div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
           {mode === 'day' ? (
-            <span className="text-sm tracking-tight">
+            <span className="text-sm font-semibold">
               <span className="@max-[56rem]:hidden">{formatRangeTitle(anchorDate, mode)}</span>
               <span className="@min-[56rem]:hidden">{format(anchorDate, 'EEE, MMM d')}</span>
             </span>
           ) : (
-            <span className="text-sm tracking-tight">{formatRangeTitle(anchorDate, mode)}</span>
+            <span className="text-sm font-semibold">{formatRangeTitle(anchorDate, mode)}</span>
           )}
 
           <Tabs value={mode} onValueChange={changeMode}>
@@ -352,7 +355,7 @@ export function CalendarView({
           </div>
           <Button variant="outline" size="sm" onClick={() => setAddFieldOpen(true)}>
             <CalendarDays data-slot="icon" />
-            Add a date field
+            Add Date Field…
           </Button>
         </div>
       )}
@@ -562,8 +565,9 @@ function CalendarDayGrid({
                     {onOpenDay ? (
                       <Button
                         type="button"
-                        variant={today ? 'default' : 'ghost'}
-                        size="xs"
+                        variant="ghost"
+                        size="icon-xs"
+                        className={cn('rounded-full tabular-nums', today && TODAY_BUTTON)}
                         aria-label={`Open ${format(day, 'MMMM d, yyyy')} in Day view`}
                         onClick={() => onOpenDay(day)}
                       >
@@ -572,8 +576,8 @@ function CalendarDayGrid({
                     ) : (
                       <span
                         className={cn(
-                          'flex size-7 items-center justify-center rounded-md text-xs tabular-nums',
-                          today && 'bg-primary font-semibold text-primary-foreground'
+                          'flex size-6 items-center justify-center rounded-full text-xs tabular-nums',
+                          today && 'bg-today font-semibold text-white'
                         )}
                       >
                         {format(day, 'd')}
@@ -629,10 +633,14 @@ function CalendarDayGrid({
                     (onOpenDay ? (
                       <Button
                         type="button"
-                        variant={today ? 'default' : 'ghost'}
+                        variant="ghost"
                         size="icon-xs"
                         aria-label={`Open ${format(day, 'MMMM d, yyyy')} in Day view`}
-                        className={cn(!inMonth && 'text-muted-foreground/60')}
+                        className={cn(
+                          'rounded-full text-sm tabular-nums',
+                          !inMonth && 'text-muted-foreground/60',
+                          today && TODAY_BUTTON
+                        )}
                         onClick={() => onOpenDay(day)}
                       >
                         {format(day, 'd')}
@@ -640,8 +648,8 @@ function CalendarDayGrid({
                     ) : (
                       <span
                         className={cn(
-                          'flex size-7 items-center justify-center rounded-md text-xs tabular-nums',
-                          today && 'bg-primary font-semibold text-primary-foreground'
+                          'flex size-6 items-center justify-center rounded-full text-xs tabular-nums',
+                          today && 'bg-today font-semibold text-white'
                         )}
                       >
                         {format(day, 'd')}
@@ -743,15 +751,16 @@ function HourAgenda({
                 {onOpenDay ? (
                   <Button
                     type="button"
-                    variant={today ? 'secondary' : 'ghost'}
+                    variant="ghost"
                     size="xs"
+                    className={cn(today && 'font-semibold text-today hover:text-today')}
                     aria-label={`Open ${format(day, 'MMMM d, yyyy')} in Day view`}
                     onClick={() => onOpenDay(day)}
                   >
                     {format(day, 'EEE d')}
                   </Button>
                 ) : (
-                  <span className={cn('text-xs font-medium', today && 'text-primary')}>
+                  <span className={cn('text-xs font-medium', today && 'text-today')}>
                     {format(day, 'EEE d')}
                   </span>
                 )}
@@ -1004,10 +1013,10 @@ function CurrentTimeLine(): React.JSX.Element {
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none absolute left-0 right-0 border-t border-primary"
+      className="pointer-events-none absolute left-0 right-0 border-t border-today"
       style={{ top: (minute / 60) * HOUR_HEIGHT }}
     >
-      <span className="absolute -left-1 -top-1 size-2 rounded-full bg-primary" />
+      <span className="absolute -left-1 -top-1 size-2 rounded-full bg-today" />
     </div>
   )
 }
@@ -1071,7 +1080,7 @@ function CalendarEventButton({
           <div className="flex min-w-0 items-center gap-1.5">
             <span
               className={cn(
-                'truncate text-[13px] font-medium',
+                'truncate text-sm font-medium',
                 !title && 'text-muted-foreground'
               )}
             >

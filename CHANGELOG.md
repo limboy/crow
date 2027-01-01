@@ -6,6 +6,13 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 
 ## Unreleased
 
+- Crow looks and behaves much more like a Mac app. The sidebar takes on the colours behind the window, and buttons, switches, selections and menus use the accent colour you chose in System Settings. They turn grey while another app is in front.
+- Menus for documents, tables, views, columns, records and charts are now the system's own.
+- Renaming a table, view or anything in the sidebar happens right where its name is.
+- The menu bar covers far more: undo and redo, finding, and switching tables and views, with ⌘1 to ⌘9 for the views, ⌘G for the next match and ⌃⌘S for the sidebar.
+- ⌘-click or right-click a document's title to see which folders it is in and open one in Finder.
+- Go through the sidebar with the arrow keys, or drag its edge all the way in to hide it.
+- Dark mode uses softer greys, so cards, menus and dialogs stand out from what is behind them.
 - The welcome screen shows how many records each recent document holds and when it was last edited.
 - The welcome screen no longer has a Clear button for the recent list. File → Open Recent → Clear Menu still empties it.
 - Create a document, open one or add a folder straight from the welcome screen.

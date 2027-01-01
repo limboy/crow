@@ -8,27 +8,43 @@
 @custom-variant data-horizontal (&[data-orientation='horizontal']);
 @custom-variant data-vertical (&[data-orientation='vertical']);
 
+/* Colours, sizes and materials follow AppKit's, so that what's drawn here sits
+   next to the menus, dialogs and window frame the system draws. */
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.94 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  /*--ring: oklch(0.708 0 0);*/
-  --ring: oklch(0.5573 0.1921 257.95);
+  /* The accent colour picked in System Settings; see src/main/appearance.ts. */
+  --accent-color: var(--system-accent, #007aff);
+  --accent-color-foreground: var(--system-accent-foreground, #ffffff);
+
+  --background: #ffffff;
+  --foreground: #1d1d1f;
+  --card: #ffffff;
+  --card-foreground: var(--foreground);
+  /* Dialogs: the grey of a window, which the white of a field stands out on. */
+  --window: #f5f5f6;
+  --popover: #f8f8f9;
+  --popover-foreground: var(--foreground);
+  --primary: var(--accent-color);
+  --primary-foreground: var(--accent-color-foreground);
+  --secondary: #ececee;
+  --secondary-foreground: var(--foreground);
+  --muted: #f5f5f6;
+  --muted-foreground: #6e6e73;
+  --accent: #e9e9eb;
+  --accent-foreground: var(--foreground);
+  --destructive: #d70015;
+  --destructive-foreground: #ffffff;
+  --border: #e3e3e6;
+  --input: rgb(0 0 0 / 16%);
+  --ring: var(--accent-color);
+  --link: #0068da;
+  /* Today and the time now are red in Calendar, whatever the accent. */
+  --today: #ff3b30;
+  /* Push buttons, pop-up buttons, fields and the chosen part of a segment. */
+  --control: #ffffff;
+  --control-active: #ebebed;
+  --control-shadow: 0 0 0 0.5px rgb(0 0 0 / 14%), 0 0.5px 1.5px rgb(0 0 0 / 16%);
+  /* What a segmented control's segments sit in. */
+  --track: rgb(0 0 0 / 6%);
   /* Categorical chart slots, assigned in this fixed order and never cycled.
      Validated as a set against the card surface for colour-vision deficiency
      separation and lightness/chroma banding; re-validate before changing one. */
@@ -45,32 +61,32 @@
   --find-highlight: #ffa405;
   --find-match: #ffde02;
   --find-match-background: #fff4d4;
-  --radius: 0.625rem;
-  --sidebar: hsl(0 0% 98%);
-  --sidebar-foreground: hsl(240 5.3% 26.1%);
-  --sidebar-primary: hsl(240 5.9% 10%);
-  --sidebar-primary-foreground: hsl(0 0% 98%);
-  --sidebar-accent: hsl(240 4.8% 92%);
-  --sidebar-accent-foreground: hsl(240 5.9% 10%);
-  --sidebar-border: hsl(220 13% 91%);
-  --sidebar-ring: hsl(217.2 91.2% 59.8%);
+  --radius: 0.5rem;
+  --sidebar: #f2f2f4;
+  --sidebar-foreground: #1d1d1f;
+  --sidebar-icon: var(--accent-color);
+  --sidebar-accent: rgb(0 0 0 / 8%);
+  --sidebar-border: rgb(0 0 0 / 9%);
+  /* Menus and popovers let a little of what's behind them through. */
+  --material: rgb(246 246 248 / 80%);
+  --panel-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 16%), 0 2px 6px rgb(0 0 0 / 7%), 0 10px 32px rgb(0 0 0 / 18%);
+  --dialog-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 18%), 0 8px 20px rgb(0 0 0 / 10%), 0 24px 64px rgb(0 0 0 / 26%);
 }
 
+/* So that what the browser draws itself, such as a time field's clock, is dark too. */
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
+  color-scheme: dark;
+  --background: #1e1e1f;
+  --foreground: #e8e8ea;
+  --card: #232325;
+  --window: #29292b;
+  --popover: #2c2c2e;
+  --secondary: #3a3a3d;
+  --muted: #29292b;
+  --muted-foreground: #a1a1a6;
+  --accent: #39393c;
   /* The same eight hues re-stepped for the dark card surface — a selected
      palette, not an automatic flip of the light one. */
   --chart-1: #3987e5;
@@ -81,23 +97,82 @@
   --chart-6: #008300;
   --chart-7: #9085e9;
   --chart-8: #e66767;
-  --chart-other: #6b6b6b;
-  --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.6231 0.188 259.81);
-  --sidebar: hsl(240 5.9% 10%);
-  --sidebar-foreground: hsl(240 4.8% 95.9%);
-  --sidebar-primary: hsl(224.3 76.3% 48%);
-  --sidebar-primary-foreground: hsl(0 0% 100%);
-  --sidebar-accent: hsl(240 3.7% 15.9%);
-  --sidebar-accent-foreground: hsl(240 4.8% 95.9%);
-  --sidebar-border: hsl(240 3.7% 15.9%);
-  --sidebar-ring: hsl(217.2 91.2% 59.8%);
+  --chart-other: #757575;
+  --destructive: #ff6961;
+  --border: rgb(255 255 255 / 11%);
+  --input: rgb(255 255 255 / 16%);
+  --link: #4ba0ff;
+  --today: #ff453a;
+  --control: rgb(255 255 255 / 12%);
+  --control-active: rgb(255 255 255 / 20%);
+  --control-shadow:
+    inset 0 0.5px 0 rgb(255 255 255 / 10%), 0 0 0 0.5px rgb(0 0 0 / 30%),
+    0 0.5px 1.5px rgb(0 0 0 / 30%);
+  --track: rgb(255 255 255 / 8%);
+  --sidebar: #262628;
+  --sidebar-foreground: #e8e8ea;
+  --sidebar-accent: rgb(255 255 255 / 11%);
+  --sidebar-border: rgb(0 0 0 / 45%);
+  --material: rgb(44 44 47 / 78%);
+  --panel-shadow:
+    inset 0 0 0 0.5px rgb(255 255 255 / 15%), 0 0 0 0.5px rgb(0 0 0 / 65%),
+    0 10px 32px rgb(0 0 0 / 45%);
+  --dialog-shadow:
+    inset 0 0 0 0.5px rgb(255 255 255 / 15%), 0 0 0 0.5px rgb(0 0 0 / 65%),
+    0 24px 64px rgb(0 0 0 / 55%);
+}
+
+/* On a Mac the window itself is the sidebar's material, and the page leaves it
+   uncovered there. */
+.mac {
+  --sidebar: transparent;
+}
+
+/* A window in the background gives up the accent colour; see lib/theme.ts. */
+.inactive {
+  --primary: #d3d3d7;
+  --primary-foreground: #1d1d1f;
+  --ring: #a9a9af;
+  --sidebar-icon: var(--muted-foreground);
+  &.dark {
+    --primary: #545458;
+    --primary-foreground: #e8e8ea;
+    --ring: #6f6f75;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --material: var(--popover);
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --muted-foreground: #48484c;
+    --border: #a5a5ab;
+    --input: rgb(0 0 0 / 50%);
+  }
+  .dark {
+    --muted-foreground: #cfcfd4;
+    --border: rgb(255 255 255 / 35%);
+    --input: rgb(255 255 255 / 45%);
+  }
+}
+
+@theme {
+  /* The system's own text size. */
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.25rem;
 }
 
 @theme inline {
+  --color-window: var(--window);
+  --color-link: var(--link);
+  --color-today: var(--today);
+  --color-control: var(--control);
+  --color-control-active: var(--control-active);
+  --color-track: var(--track);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -133,12 +208,8 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-  --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar: var(--sidebar);
 }
@@ -148,9 +219,12 @@
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-sm text-foreground;
+    /* Only what someone would want to copy can be selected, as in any app that
+       isn't a web page; those places say `select-text`. */
+    cursor: default;
+    user-select: none;
     font-family:
-      ui-sans-serif,
       system-ui,
       -apple-system,
       'Segoe UI',
@@ -166,8 +240,11 @@
        whole window would bounce along with it (see scrollBounce in main). */
     overflow: hidden;
   }
+  .mac body {
+    background: transparent;
+  }
   ::selection {
-    @apply bg-primary/10;
+    background: color-mix(in srgb, var(--accent-color) 28%, transparent);
   }
   /* A scroll that starts at the end of a list is otherwise handed to the page,
      which can't move, and nothing bounces. One axis at a time, so a Kanban
@@ -194,6 +271,45 @@
   scrollbar-width: none;
 }
 
+/* A button, or anything else raised that can be pressed. */
+@utility control-raised {
+  background: var(--control);
+  box-shadow: var(--control-shadow);
+}
+
+/* A menu or popover. */
+@utility panel-material {
+  background: var(--material);
+  box-shadow: var(--panel-shadow);
+  backdrop-filter: blur(28px) saturate(1.8);
+}
+
+@utility dialog-shadow {
+  box-shadow: var(--dialog-shadow);
+}
+
+/* The item a menu or list is on, in the accent colour. Everything in it turns to
+   the colour that reads on that, but for a choice's own badge. */
+@utility menu-highlight {
+  &:focus,
+  &[data-highlighted],
+  &[data-popup-open],
+  &[data-selected='true'] {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    :is(svg, .text-muted-foreground):not([data-slot='choice'] *) {
+      color: inherit;
+    }
+  }
+}
+
+/* Ticks go in front of a menu's items. In a menu that has any, the items
+   without one line up with those that do. */
+[role='menu']:has([role='menuitemradio'], [role='menuitemcheckbox'])
+  :is([role^='menuitem'], [data-slot='dropdown-menu-label']) {
+  padding-left: 1.5rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,
@@ -204,7 +320,17 @@
   }
 }
 
-/* Frameless (hiddenInset) titlebar support on macOS */
+/* Frameless (hiddenInset) titlebar support on macOS. `--window-buttons` is the
+   room its own buttons need, and goes to nothing in full screen. */
+.mac {
+  --titlebar-inset: max(var(--window-buttons, 80px), 0.5rem);
+}
+:root:not(.mac) {
+  --titlebar-inset: 0.5rem;
+}
+.inactive .titlebar-drag > * {
+  opacity: 0.55;
+}
 .titlebar-drag {
   -webkit-app-region: drag;
 }
@@ -271,10 +397,7 @@
     font-size: 1.075em;
   }
   a {
-    color: var(--color-blue-600);
-    &:is(.dark *) {
-      color: var(--color-blue-400);
-    }
+    color: var(--link);
   }
   li > :is(ul, ol) {
     margin-top: 0.25rem;

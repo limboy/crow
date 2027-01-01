@@ -80,7 +80,7 @@ export function ColorPopover({
   }
 
   const scopeItems: Record<string, string> = {
-    [ROW_SCOPE]: allowCellTarget ? 'Entire row' : 'Card',
+    [ROW_SCOPE]: allowCellTarget ? 'Entire Row' : 'Card',
     ...(allowCellTarget
       ? Object.fromEntries(fields.map((f) => [f.id, `Cell: ${f.name}`]))
       : {})
@@ -98,9 +98,9 @@ export function ColorPopover({
           />
         }
       />
-      <PopoverContent className="w-[540px] max-h-[70vh] overflow-y-auto p-3" align="start">
+      <PopoverContent className="w-[540px] max-h-[70vh] gap-2.5 overflow-y-auto p-3" align="start">
         {list.length === 0 ? (
-          <p className="mb-2 text-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             Highlight {allowCellTarget ? 'rows or cells' : 'cards'} when records match conditions.
           </p>
         ) : (
@@ -163,7 +163,7 @@ export function ColorPopover({
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value={ROW_SCOPE}>Entire row</SelectItem>
+                          <SelectItem value={ROW_SCOPE}>Entire Row</SelectItem>
                           {fields.map((f) => (
                             <SelectItem key={f.id} value={f.id}>
                               Cell: {f.name}
@@ -251,7 +251,7 @@ export function ColorPopover({
                       }}
                     >
                       <Plus className="size-3" />
-                      Add condition
+                      Add Condition
                     </Button>
                   </div>
                 </div>
@@ -263,7 +263,7 @@ export function ColorPopover({
         <div className="flex items-center justify-between gap-2">
           <Button variant="secondary" size="sm" onClick={addRule}>
             <Plus data-icon="inline-start" />
-            Add color rule
+            Add Color Rule
           </Button>
           {list.length > 0 && (
             <Button
@@ -272,7 +272,7 @@ export function ColorPopover({
               className="text-xs text-muted-foreground"
               onClick={() => onChange(undefined)}
             >
-              Clear all
+              Clear All
             </Button>
           )}
         </div>

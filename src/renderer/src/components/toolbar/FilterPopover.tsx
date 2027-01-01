@@ -72,11 +72,11 @@ export function FilterPopover({
           />
         }
       />
-      <PopoverContent className="w-[500px] p-3" align="start">
+      <PopoverContent className="w-[500px] gap-2.5 p-3" align="start">
         {filters.length === 0 ? (
-          <p className="mb-2 text-sm text-muted-foreground">No filters applied.</p>
+          <p className="text-sm text-muted-foreground">No filters applied.</p>
         ) : (
-          <div className="mb-2 flex flex-col gap-1.5">
+          <div className="flex flex-col gap-1.5">
             {filters.map((rule) => (
               <FilterRuleRow
                 key={rule.id}
@@ -92,7 +92,7 @@ export function FilterPopover({
         <div className="flex items-center justify-between gap-2">
           <Button variant="secondary" size="sm" onClick={addRule}>
             <Plus data-icon="inline-start" />
-            Add filter
+            Add Filter
           </Button>
           {/* All and any only differ once there are two. */}
           {filters.length > 1 && (
@@ -107,8 +107,8 @@ export function FilterPopover({
                 if (next === 'all' || next === 'any') onMatchChange(next)
               }}
             >
-              <ToggleGroupItem value="all">Match all</ToggleGroupItem>
-              <ToggleGroupItem value="any">Match any</ToggleGroupItem>
+              <ToggleGroupItem value="all">Match All</ToggleGroupItem>
+              <ToggleGroupItem value="any">Match Any</ToggleGroupItem>
             </ToggleGroup>
           )}
         </div>
@@ -313,7 +313,6 @@ function FilterValueInput({
         <Input
           autoFocus={autoFocus}
           type="number"
-          className="h-8 text-sm"
           placeholder="Value"
           value={typeof value === 'string' || typeof value === 'number' ? String(value) : ''}
           onChange={(e) => onChange(e.target.value)}
@@ -346,7 +345,6 @@ function FilterValueInput({
       if (kind === 'text') {
         return (
           <Input
-            className="h-8 text-sm"
             placeholder="Value"
             value={typeof value === 'string' ? value : ''}
             onChange={(e) => onChange(e.target.value)}
@@ -356,7 +354,6 @@ function FilterValueInput({
       return (
         <Input
           type="number"
-          className="h-8 text-sm"
           placeholder="Value"
           value={typeof value === 'string' || typeof value === 'number' ? String(value) : ''}
           onChange={(e) => onChange(e.target.value)}
@@ -369,7 +366,6 @@ function FilterValueInput({
           type="number"
           min={1}
           max={RATING_MAX}
-          className="h-8 text-sm"
           placeholder="Stars"
           value={typeof value === 'string' || typeof value === 'number' ? String(value) : ''}
           onChange={(e) => onChange(e.target.value)}
@@ -385,7 +381,6 @@ function FilterValueInput({
       return (
         <Input
           autoFocus={autoFocus}
-          className="h-8 text-sm"
           placeholder="Value"
           value={typeof value === 'string' ? value : ''}
           onChange={(e) => onChange(e.target.value)}
@@ -408,7 +403,7 @@ function DayFilterValue({
   return (
     <div className="flex flex-col gap-1">
       <Select
-        items={{ ...RELATIVE_DAYS, [EXACT_DAY]: 'Exact date' }}
+        items={{ ...RELATIVE_DAYS, [EXACT_DAY]: 'Exact Date' }}
         value={isRelativeDay(value) ? value : exact ? EXACT_DAY : ''}
         onValueChange={(v) => onChange(v === EXACT_DAY ? localToday() : v)}
       >
@@ -421,13 +416,12 @@ function DayFilterValue({
               {label}
             </SelectItem>
           ))}
-          <SelectItem value={EXACT_DAY}>Exact date</SelectItem>
+          <SelectItem value={EXACT_DAY}>Exact Date</SelectItem>
         </SelectContent>
       </Select>
       {exact && (
         <Input
           type="date"
-          className="h-8 text-sm"
           value={value}
           // Emptied halfway through typing one; the day chosen last stands.
           onChange={(e) => e.target.value && onChange(e.target.value)}
@@ -451,7 +445,7 @@ function ChoicesFilterValue({
     <Popover>
       <PopoverTrigger
         render={
-          <Button variant="outline" size="sm" className="h-auto min-h-8 w-full justify-start py-1 font-normal">
+          <Button variant="outline" size="sm" className="h-auto min-h-7 w-full justify-start py-1 font-normal">
             {picked.length > 0 ? (
               <span className="flex min-w-0 flex-wrap gap-1">
                 {picked.map((choice) => (
@@ -484,7 +478,7 @@ function RelationFilterValue({
 }): React.JSX.Element {
   const target = useRelationTable(field)
   if (!target) {
-    return <Input className="h-8 text-sm" disabled placeholder="Linked table missing" />
+    return <Input disabled placeholder="Linked table missing" />
   }
 
   return (

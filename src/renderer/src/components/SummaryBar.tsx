@@ -60,7 +60,7 @@ export const SummaryBar = memo(function SummaryBar({
   return (
     <div
       ref={scrollRef}
-      className="shrink-0 overflow-hidden border-t bg-muted/40 text-[13px]"
+      className="shrink-0 overflow-hidden border-t bg-muted/40 text-sm"
     >
       {/* As wide as its cells: a sticky cell can't leave the box it's in, so in
           one only as wide as the window the frozen cells would scroll away. */}

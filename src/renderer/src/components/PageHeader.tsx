@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 import { UpdateButton } from '@/components/UpdateButton'
 import { useWorkspace } from '@/components/WorkspaceContext'
-import { isMac } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /**
@@ -24,8 +23,10 @@ export function PageHeader({
     <header
       onContextMenu={(e) => e.preventDefault()}
       className={cn(
-        'titlebar-drag flex h-12 shrink-0 items-center gap-1 border-b pr-2.5 pl-2 select-none transition-[padding] duration-200 ease-out',
-        standalone ? isMac && 'pl-20' : !sidebarOpen && (isMac ? 'pl-29.5' : 'pl-10'),
+        'titlebar-drag flex h-12 shrink-0 items-center gap-1 pr-2.5 pl-3 transition-[padding] duration-200 ease-out',
+        standalone
+          ? 'pl-(--titlebar-inset)'
+          : !sidebarOpen && 'pl-[calc(var(--titlebar-inset)+38px)]',
         className
       )}
     >

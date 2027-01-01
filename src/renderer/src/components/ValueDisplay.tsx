@@ -77,7 +77,7 @@ export const ValueDisplay = memo(function ValueDisplay({
       return (
         <span
           className={cn(
-            'inline-flex size-4 items-center justify-center rounded-[4px] bg-primary text-primary-foreground',
+            'inline-flex size-3.5 items-center justify-center rounded-[4px] bg-primary text-primary-foreground',
             className
           )}
         >
@@ -93,7 +93,7 @@ export const ValueDisplay = memo(function ValueDisplay({
           onClick={(e) => e.stopPropagation()}
           className={cn(
             wrapClass,
-            'text-blue-600 underline-offset-2 hover:underline dark:text-blue-400',
+            'text-link underline-offset-2 hover:underline',
             className
           )}
         >

@@ -65,8 +65,8 @@ export const FIELD_TYPES: FieldTypeInfo[] = [
   { type: 'text', label: 'Text', icon: AlignLeft },
   { type: 'number', label: 'Number', icon: Hash },
   { type: 'rating', label: 'Rating', icon: Star },
-  { type: 'select', label: 'Single select', icon: CircleChevronDown },
-  { type: 'multiSelect', label: 'Multi select', icon: Tags },
+  { type: 'select', label: 'Single Select', icon: CircleChevronDown },
+  { type: 'multiSelect', label: 'Multi Select', icon: Tags },
   { type: 'date', label: 'Date', icon: CalendarDays },
   { type: 'checkbox', label: 'Checkbox', icon: SquareCheck },
   { type: 'url', label: 'URL', icon: Link2 },
@@ -74,12 +74,12 @@ export const FIELD_TYPES: FieldTypeInfo[] = [
   { type: 'audio', label: 'Audio', icon: AudioLines },
   { type: 'video', label: 'Video', icon: Video },
   { type: 'attachment', label: 'Attachment', icon: Paperclip },
-  { type: 'relation', label: 'Link to records', icon: Waypoints },
+  { type: 'relation', label: 'Link to Records', icon: Waypoints },
   { type: 'lookup', label: 'Lookup', icon: SquareArrowOutUpRight },
   { type: 'rollup', label: 'Rollup', icon: Sigma },
   { type: 'formula', label: 'Formula', icon: SquareFunction },
-  { type: 'createdTime', label: 'Created time', icon: CalendarPlus },
-  { type: 'lastModifiedTime', label: 'Last modified time', icon: CalendarClock }
+  { type: 'createdTime', label: 'Created Time', icon: CalendarPlus },
+  { type: 'lastModifiedTime', label: 'Last Modified Time', icon: CalendarClock }
 ]
 
 /** Fields the app fills in, from the record itself or from the ones it links
@@ -92,7 +92,7 @@ export function isComputedField(type: FieldType): boolean {
 /** What sorting up and down comes to for a field, in its own terms. */
 export function sortLabels(field: Field): { asc: string; desc: string } {
   const numbers = { asc: '1 → 9', desc: '9 → 1' }
-  const dates = { asc: 'Oldest first', desc: 'Newest first' }
+  const dates = { asc: 'Oldest First', desc: 'Newest First' }
   const text = { asc: 'A → Z', desc: 'Z → A' }
   switch (field.type) {
     case 'number':
@@ -103,10 +103,10 @@ export function sortLabels(field: Field): { asc: string; desc: string } {
     case 'lastModifiedTime':
       return dates
     case 'checkbox':
-      return { asc: 'Checked first', desc: 'Unchecked first' }
+      return { asc: 'Checked First', desc: 'Unchecked First' }
     // Sorted by where the option stands in the field's own list.
     case 'select':
-      return { asc: 'First → last', desc: 'Last → first' }
+      return { asc: 'First → Last', desc: 'Last → First' }
     case 'rollup': {
       const kind = rollupResultKind(field)
       return kind === 'number' ? numbers : kind === 'date' ? dates : text
@@ -187,7 +187,7 @@ export const CHOICE_COLOR_ORDER: ChoiceColor[] = [
 
 /** Badge-style classes for select choices. */
 export const CHOICE_BADGE_CLASSES: Record<ChoiceColor, string> = {
-  gray: 'bg-neutral-200/70 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300',
+  gray: 'bg-neutral-200/70 text-neutral-700 dark:bg-neutral-700/70 dark:text-neutral-300',
   red: 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300',
   orange: 'bg-orange-100 text-orange-800 dark:bg-orange-950 dark:text-orange-300',
   amber: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',

@@ -72,7 +72,7 @@ export function VideoEditor({
             type="button"
             title={`Play ${videoLabel(current)}`}
             className={cn(
-              'flex w-full cursor-pointer items-center justify-center overflow-hidden rounded-md border bg-muted/60',
+              'flex w-full items-center justify-center overflow-hidden rounded-md border bg-muted/60',
               aspectRatio ? imageAspectRatioInfo(aspectRatio).className : 'max-h-40'
             )}
             // Handed to the OS player rather than played here: navigating this
@@ -148,7 +148,6 @@ export function VideoEditor({
       </Button>
       <div className="flex gap-1.5">
         <Input
-          className="h-8 text-sm"
           placeholder="Or paste a video URL"
           value={urlDraft}
           onChange={(e) => setUrlDraft(e.target.value)}

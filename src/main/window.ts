@@ -1,6 +1,7 @@
 import { app, BrowserWindow, screen, shell } from 'electron'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
+import { followSystemAppearance } from './appearance'
 import { isSafeLink } from './links'
 import { focusedAppWindow } from './updateWindow'
 import { fitBounds, readSavedWindow, writeSavedWindow, type Rect } from './windowBounds'
@@ -37,8 +38,16 @@ export function createWindow(route = '/'): BrowserWindow {
     minHeight: 600,
     ...bounds,
     show: false,
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : undefined,
-    trafficLightPosition: { x: 16, y: 16 },
+    ...(process.platform === 'darwin'
+      ? {
+          titleBarStyle: 'hiddenInset' as const,
+          // Centred on the 48px the page's own title bar takes up.
+          trafficLightPosition: { x: 17, y: 17 },
+          // Shows through wherever the page paints nothing: the sidebar.
+          vibrancy: 'sidebar' as const,
+          visualEffectState: 'followWindow' as const
+        }
+      : {}),
     icon: iconPath,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -48,6 +57,8 @@ export function createWindow(route = '/'): BrowserWindow {
       scrollBounce: true
     }
   })
+
+  followSystemAppearance(win)
 
   win.on('close', () => {
     writeSavedWindow(savedWindowPath(), {

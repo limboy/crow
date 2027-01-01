@@ -99,7 +99,6 @@ export function ImageEditor({
       </Button>
       <div className="flex gap-1.5">
         <Input
-          className="h-8 text-sm"
           placeholder="Or paste an image URL"
           value={urlDraft}
           onChange={(e) => setUrlDraft(e.target.value)}

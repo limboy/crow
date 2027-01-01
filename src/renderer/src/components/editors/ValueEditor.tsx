@@ -48,7 +48,7 @@ export function ValueEditor({
       return (
         <Textarea
           rows={1}
-          className="min-h-9 resize-none py-2"
+          className="min-h-7 resize-none"
           value={typeof value === 'string' ? value : ''}
           onChange={(e) => onChange(e.target.value)}
           placeholder="Empty"
@@ -73,7 +73,7 @@ export function ValueEditor({
       )
     case 'checkbox':
       return (
-        <div className="flex h-9 items-center">
+        <div className="flex h-7 items-center">
           <Checkbox checked={value === true} onCheckedChange={(checked) => onChange(checked === true)} />
         </div>
       )
@@ -122,7 +122,7 @@ export function ValueEditor({
       return <AttachmentEditor projectId={projectId} value={value} onChange={onChange} />
     case 'rating':
       return (
-        <div className="flex h-9 items-center">
+        <div className="flex h-7 items-center">
           <RatingStars
             value={typeof value === 'number' ? value : 0}
             onChange={onChange}
@@ -137,7 +137,7 @@ export function ValueEditor({
     case 'rollup':
     case 'formula':
       return (
-        <div className="flex min-h-9 items-center text-sm text-muted-foreground">
+        <div className="flex min-h-7 items-center text-sm text-muted-foreground">
           {displayValue(field, value) ? (
             <ValueDisplay field={field} value={value} lineClamp={4} />
           ) : (
@@ -209,7 +209,7 @@ function RelationValueEditor({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       {opens && records.length > 0 ? (
-        <div className="flex min-h-9 w-full items-start gap-1 rounded-md border py-1.5 pr-1 pl-2">
+        <div className="flex min-h-7 w-full items-start gap-1 rounded-md border border-input bg-control py-1 pr-1 pl-2 dark:bg-black/15">
           <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
             {records.map((record) => (
               <RecordLink
@@ -236,7 +236,7 @@ function RelationValueEditor({
       ) : (
         <PopoverTrigger
           render={
-            <Button variant="outline" className="min-h-9 w-full justify-between font-normal">
+            <Button variant="outline" className="min-h-7 w-full justify-between font-normal">
               <span className="flex min-w-0 flex-wrap items-center gap-1">
                 {target === undefined ? (
                   <span className="text-muted-foreground">Linked table missing</span>
@@ -288,7 +288,7 @@ function SelectValueEditor({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <Button variant="outline" className="min-h-9 w-full justify-between font-normal">
+          <Button variant="outline" className="min-h-7 w-full justify-between font-normal">
             <span className="flex min-w-0 flex-wrap items-center gap-1">
               {multi ? (
                 selected.length > 0 ? (

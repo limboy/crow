@@ -99,7 +99,7 @@ export function ChartDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{chart ? 'Edit chart' : 'New chart'}</DialogTitle>
+          <DialogTitle>{chart ? 'Edit Chart' : 'New Chart'}</DialogTitle>
         </DialogHeader>
 
         <div className="flex flex-col gap-4">
@@ -316,7 +316,7 @@ export function ChartDialog({
             Cancel
           </Button>
           <Button disabled={missing !== undefined} title={missing} onClick={handleSubmit}>
-            {chart ? 'Save' : 'Add chart'}
+            {chart ? 'Save' : 'Add Chart'}
           </Button>
         </DialogFooter>
       </DialogContent>

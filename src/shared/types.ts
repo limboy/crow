@@ -523,6 +523,35 @@ export interface ContextMenuItem {
   label: string
   type?: 'separator'
   danger?: boolean
+  /** Greyed out when false. */
+  enabled?: boolean
+  /** Set, either way, on an item that can have a tick beside it. */
+  checked?: boolean
+  submenu?: ContextMenuItem[]
+}
+
+/** What the menu bar can ask of the window in front. */
+export type MenuCommand =
+  | 'undo'
+  | 'redo'
+  | 'find'
+  | 'findNext'
+  | 'findPrevious'
+  | 'search'
+  | 'newTable'
+  | 'importCsv'
+  | 'exportCsv'
+  | 'nextTable'
+  | 'previousTable'
+  | 'toggleSidebar'
+
+/** What the menu bar needs to know of a window to show what it can do. */
+export interface MenuState {
+  /** The commands that would do something now; the rest are greyed out. */
+  commands: MenuCommand[]
+  sidebarOpen: boolean
+  /** The views of the table on show, for the View menu to list. */
+  views: { id: string; name: string; active: boolean }[]
 }
 
 export interface ConfirmDialogOptions {
@@ -546,8 +575,19 @@ export interface CsvFile {
 }
 
 export interface Api {
-  /** Shows a native OS context menu at the cursor; resolves with the clicked item's id, or null if dismissed. */
-  showContextMenu: (items: ContextMenuItem[]) => Promise<string | null>
+  /** Shows a native OS menu at the cursor, or with its top left corner at `at` in
+   *  the page; resolves with the clicked item's id, or null if dismissed. */
+  showContextMenu: (
+    items: ContextMenuItem[],
+    at?: { x: number; y: number }
+  ) => Promise<string | null>
+  /** Tells the menu bar what this window can do. */
+  setMenuState: (state: MenuState) => void
+  /** Fires when something is chosen in the menu bar for this window to do;
+   *  returns unsubscribe. */
+  onMenuCommand: (callback: (command: MenuCommand) => void) => () => void
+  /** Fires with the id of the view chosen in the View menu; returns unsubscribe. */
+  onMenuSelectView: (callback: (viewId: string) => void) => () => void
   /** Shows a native OS confirm dialog; resolves true if the user picked the confirm button. */
   showConfirmDialog: (options: ConfirmDialogOptions) => Promise<boolean>
   /** Asks where to create a new `.crow` file, then opens it in its own window. */
@@ -560,6 +600,8 @@ export interface Api {
   switchDocument: (path: string) => Promise<SwitchDocumentResult>
   /** Current on-disk path of an open document id, or null if not open. */
   getDocumentPath: (id: string) => Promise<string | null>
+  /** Shows the folders this window's document is in, as a menu at the cursor. */
+  showDocumentPathMenu: () => Promise<void>
   getRecentDocuments: () => Promise<RecentDocument[]>
   /** What's inside a recent document; null if it can't be read, or isn't recent. */
   getDocumentSummary: (path: string) => Promise<DocumentSummary | null>
@@ -590,8 +632,6 @@ export interface Api {
   newDocumentInFolder: (folderPath: string) => Promise<SwitchDocumentResult>
   /** Fires whenever workspace items or watched folder contents change. */
   onWorkspaceChanged: (callback: () => void) => () => void
-  /** Fires when the user chooses View → Toggle Sidebar (⌘\). */
-  onToggleSidebar: (callback: () => void) => () => void
   /** Resolves OS filesystem paths from the current drop event (captured in
    *  preload before crossing contextBridge). */
   getDroppedFilePaths: (files?: File[]) => string[]

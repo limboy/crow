@@ -156,14 +156,14 @@ export default function WelcomePage(): React.JSX.Element {
 
   const actions = (
     <div className="flex flex-wrap gap-2">
-      <Button onClick={() => void window.api.newDocument()} title={`New document (${shortcut('N')})`}>
+      <Button onClick={() => void window.api.newDocument()} title={`New Document (${shortcut('N')})`}>
         <FilePlus2 data-icon="inline-start" />
-        New document…
+        New Document…
       </Button>
       <Button
         variant="outline"
         onClick={() => void window.api.openDocument()}
-        title={`Open a document (${shortcut('O')})`}
+        title={`Open a Document (${shortcut('O')})`}
       >
         <FileText data-icon="inline-start" />
         Open…
@@ -171,10 +171,10 @@ export default function WelcomePage(): React.JSX.Element {
       <Button
         variant="outline"
         onClick={() => void pickFolder()}
-        title="Show a folder of documents in the sidebar"
+        title="Keep a folder of documents in the sidebar"
       >
         <FolderPlus data-icon="inline-start" />
-        Add folder…
+        Add Folder…
       </Button>
     </div>
   )
@@ -193,8 +193,8 @@ export default function WelcomePage(): React.JSX.Element {
           {recent && recent.length > 0 && (
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
               {actions}
-              <section className="flex flex-col gap-2">
-                <h2 className="text-sm font-medium">Recent</h2>
+              <section className="flex flex-col gap-1.5">
+                <h2 className="text-xs font-semibold text-muted-foreground">Recent</h2>
                 <ul className="-mx-2 flex flex-col">
                   {recent.map((doc) => (
                     <RecentRow
@@ -238,12 +238,12 @@ export default function WelcomePage(): React.JSX.Element {
           <div
             className={cn(
               'pointer-events-none absolute inset-2 flex items-end justify-center rounded-lg pb-6',
-              dragging && 'bg-ring/5 ring-2 ring-ring ring-inset'
+              dragging && 'bg-(--accent-color)/8 ring-2 ring-(--accent-color) ring-inset'
             )}
           >
             <p
               role="status"
-              className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground shadow-md"
+              className="panel-material rounded-full px-3.5 py-1.5 text-sm text-popover-foreground"
             >
               {dragging
                 ? 'Drop a folder to add it to the sidebar, or a Crow document to open it'
@@ -276,15 +276,15 @@ function RecentRow({
   return (
     <li
       onContextMenu={onContextMenu}
-      className="group flex items-center rounded-md pr-1.5 hover:bg-accent"
+      className="group flex items-center rounded-md pr-1.5 hover:bg-foreground/5"
     >
       <button
         type="button"
         title={doc.displayPath}
         onClick={onOpen}
-        className="flex min-w-0 flex-1 cursor-default items-center gap-2 rounded-md px-2 py-2 text-left text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="flex min-w-0 flex-1 cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
-        <FileText className="size-4 shrink-0 text-muted-foreground" />
+        <FileText className="size-4 shrink-0 text-(--sidebar-icon)" />
         <span className="flex min-w-0 flex-1 items-baseline gap-2">
           <span className="max-w-full shrink-0 truncate">{doc.name}</span>
           {showFolder && (

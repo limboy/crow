@@ -118,7 +118,7 @@ export function SelectEditor({
                   onDone?.()
                 }}
               >
-                Clear selection
+                Clear Selection
               </CommandItem>
             </CommandGroup>
           </>

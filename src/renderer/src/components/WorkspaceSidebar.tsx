@@ -1,40 +1,27 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
-  ChevronDown,
   ChevronRight,
   FileText,
   Folder,
-  FolderOpen,
   Plus
 } from 'lucide-react'
-import type { ContextMenuItem, WorkspaceDocumentItem, WorkspaceNode } from '@shared/types'
+import type { WorkspaceDocumentItem, WorkspaceNode } from '@shared/types'
 import { UpdateButton } from '@/components/UpdateButton'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@/components/ui/dialog'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger
-} from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
+import { InlineRename } from '@/components/InlineRename'
 import { useWorkspace } from '@/components/WorkspaceContext'
 import { isMac } from '@/lib/format'
-import { cn, isSubmitKey } from '@/lib/utils'
+import { showMenu, useMenuButton } from '@/lib/nativeMenu'
+import { cn } from '@/lib/utils'
 
 const WIDTH_KEY = 'crow.sidebar.width'
 const COLLAPSED_KEY = 'crow.sidebar.collapsed'
 const DEFAULT_WIDTH = 240
 const MIN_WIDTH = 180
 const MAX_WIDTH = 420
+/** Dragged narrower than this, it closes. */
+const CLOSE_WIDTH = 90
 
 const hasFiles = (e: React.DragEvent): boolean => Array.from(e.dataTransfer.types).includes('Files')
 
@@ -69,6 +56,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
   const {
     standalone,
     sidebarOpen,
+    setSidebarOpen,
     workspace,
     activeDocumentPath,
     switchingPath,
@@ -85,14 +73,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
   const [resizing, setResizing] = useState(false)
   const [collapsed, setCollapsed] = useState<Set<string>>(readCollapsed)
   const [dropNotice, setDropNotice] = useState<string | null>(null)
-  const [renameTarget, setRenameTarget] = useState<{
-    path: string
-    name: string
-    kind: 'folder' | 'document'
-  } | null>(null)
-  const [renameValue, setRenameValue] = useState('')
-  const [renameError, setRenameError] = useState<string | null>(null)
-  const [renameSubmitting, setRenameSubmitting] = useState(false)
+  const [renamingPath, setRenamingPath] = useState<string | null>(null)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   useEffect(() => () => clearTimeout(noticeTimer.current), [])
@@ -145,13 +126,6 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
     })
   }
 
-  const startRename = (node: WorkspaceNode): void => {
-    setRenameTarget({ path: node.path, name: node.name, kind: node.kind })
-    setRenameValue(node.name)
-    setRenameError(null)
-    setRenameSubmitting(false)
-  }
-
   const handleTrashDocument = async (node: WorkspaceDocumentItem): Promise<void> => {
     const confirmed = await window.api.showConfirmDialog({
       title: `Move “${node.name}” to Trash?`,
@@ -174,32 +148,60 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
     }
   }
 
-  const closeRename = (): void => {
-    setRenameTarget(null)
-    setRenameError(null)
-    setRenameSubmitting(false)
-  }
-
-  const commitRename = async (): Promise<void> => {
-    if (!renameTarget || renameSubmitting) return
-    const nextName = renameValue.trim()
-    if (!nextName) return
-    setRenameSubmitting(true)
-    setRenameError(null)
-    try {
-      const result = await renameItem(renameTarget.path, nextName)
-      if (!result.ok) {
-        setRenameError(result.error)
-        return
-      }
-      if (renameTarget.kind === 'folder' && result.path !== renameTarget.path) {
-        migrateCollapsedPath(renameTarget.path, result.path)
-      }
-      closeRename()
-    } finally {
-      setRenameSubmitting(false)
+  const finishRename = async (node: WorkspaceNode, name: string | null): Promise<void> => {
+    setRenamingPath(null)
+    if (name === null) return
+    const result = await renameItem(node.path, name)
+    if (!result.ok) {
+      await window.api.showConfirmDialog({
+        alert: true,
+        destructive: true,
+        title: 'Rename Failed',
+        message: `Couldn’t rename “${node.name}”.`,
+        detail: result.error
+      })
+    } else if (node.kind === 'folder' && result.path !== node.path) {
+      migrateCollapsedPath(node.path, result.path)
     }
   }
+
+  /** The arrow keys go through the list as they do in Finder's. */
+  const onListKeyDown = (e: React.KeyboardEvent<HTMLElement>): void => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return
+    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-sidebar-item]')]
+    const at = items.indexOf(e.target as HTMLElement)
+    if (at === -1) return
+    const item = items[at]
+    const depthOf = (el: HTMLElement): number => Number(el.dataset.depth)
+    const expanded = item.getAttribute('aria-expanded')
+    let next: HTMLElement | undefined
+    if (e.key === 'ArrowDown') next = items[at + 1]
+    else if (e.key === 'ArrowUp') next = items[at - 1]
+    else if (e.key === 'ArrowRight') {
+      if (expanded === 'false') item.click()
+      else if (expanded === 'true' && items[at + 1] && depthOf(items[at + 1]) > depthOf(item)) {
+        next = items[at + 1]
+      }
+    } else if (e.key === 'ArrowLeft') {
+      if (expanded === 'true') item.click()
+      else next = items.slice(0, at).reverse().find((el) => depthOf(el) < depthOf(item))
+    } else return
+    e.preventDefault()
+    next?.focus()
+  }
+
+  const addMenu = useMenuButton(() => [
+    { label: 'New Document…', run: () => void window.api.newDocument() },
+    { label: 'Open…', run: () => void window.api.openDocument() },
+    '-',
+    {
+      label: 'Add Folder to Sidebar…',
+      run: () =>
+        void pickFolder().then((res) => {
+          expandPaths(res.added.map((a) => a.path))
+        })
+    }
+  ])
 
   const onDragOver = (e: React.DragEvent): void => {
     if (!hasFiles(e)) return
@@ -234,14 +236,15 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
     setResizing(true)
 
     const onMove = (moveEvent: MouseEvent): void => {
-      const next = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, startWidth + moveEvent.clientX - startX))
-      setWidth(next)
+      const wanted = startWidth + moveEvent.clientX - startX
+      setSidebarOpen(wanted >= CLOSE_WIDTH)
+      setWidth(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, wanted)))
     }
     const onUp = (upEvent: MouseEvent): void => {
-      const finalWidth = Math.min(
-        MAX_WIDTH,
-        Math.max(MIN_WIDTH, startWidth + upEvent.clientX - startX)
-      )
+      const wanted = startWidth + upEvent.clientX - startX
+      // Dragged shut, it opens again at the width it had.
+      const finalWidth =
+        wanted < CLOSE_WIDTH ? startWidth : Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, wanted))
       setWidth(finalWidth)
       setResizing(false)
       try {
@@ -282,12 +285,11 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
         style={{ width }}
         onDragOver={onDragOver}
         onDrop={onDrop}
-        className="relative flex h-full shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground select-none"
+        className="relative flex h-full shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground"
       >
       <header
         className={cn(
-          'titlebar-drag flex h-12 shrink-0 items-center gap-1 border-b border-sidebar-border px-2',
-          isMac && 'pl-20'
+          'titlebar-drag flex h-12 shrink-0 items-center gap-1 px-2.5'
         )}
       >
         {!isMac && (
@@ -307,54 +309,34 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
           )}
         >
           {sidebarOpen && <UpdateButton />}
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-7 text-muted-foreground"
-                >
-                  <Plus className="size-4" />
-                  <span className="sr-only">Add to workspace</span>
-                </Button>
-              }
-            />
-            <DropdownMenuContent align="start" className="min-w-44">
-              <DropdownMenuItem
-                onClick={() =>
-                  void pickFolder().then((res) => {
-                    expandPaths(res.added.map((a) => a.path))
-                  })
-                }
-              >
-                Add Folder…
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void window.api.openDocument()}>
-                Open Document…
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => void window.api.newDocument()}>
-                New Document…
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <Button
+            {...addMenu}
+            variant="ghost"
+            size="icon"
+            title="Add"
+            className="text-muted-foreground"
+          >
+            <Plus className="size-4" />
+            <span className="sr-only">Add to workspace</span>
+          </Button>
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 py-2">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-2.5">
         {workspace.items.length === 0 ? (
           <div className="flex flex-1 items-center justify-center px-4 text-center">
-            <p className="text-xs text-muted-foreground">No items</p>
+            <p className="text-xs text-pretty text-muted-foreground">
+              Drop a folder of documents here to keep it at hand
+            </p>
           </div>
         ) : (
-          <div className="flex flex-col gap-0.5">
+          <div className="flex flex-col">
             {isMac && (
-              <div className="px-2 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground/80 uppercase">
+              <div className="px-2 pt-0.5 pb-1 text-[11px] font-semibold text-muted-foreground">
                 Crows
               </div>
             )}
-            <ul className="flex flex-col gap-0.5">
+            <ul className="flex flex-col" onKeyDown={onListKeyDown}>
               {workspace.items.map((node) => (
                 <WorkspaceTreeNode
                   key={`root:${node.path}`}
@@ -374,7 +356,9 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
                     expandPaths([folderPath])
                     void createDocumentInFolder(folderPath)
                   }}
-                  onRename={startRename}
+                  renamingPath={renamingPath}
+                  onRename={(item) => setRenamingPath(item.path)}
+                  onRenameDone={(item, name) => void finishRename(item, name)}
                   onTrashDocument={(doc) => void handleTrashDocument(doc)}
                   onRemoveTopLevel={(path) => void removeItem(path)}
                 />
@@ -394,51 +378,11 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
       <div
         role="separator"
         aria-orientation="vertical"
-        title="Drag to resize, double-click to reset"
         onMouseDown={startResize}
         onDoubleClick={resetWidth}
-        className={cn(
-          'absolute top-0 right-0 bottom-0 w-1 cursor-col-resize transition-colors',
-          resizing && 'bg-ring'
-        )}
+        className="no-drag absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize"
       />
       </aside>
-
-      <Dialog open={renameTarget !== null} onOpenChange={(open) => !open && closeRename()}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle>
-              {renameTarget?.kind === 'folder' ? 'Rename folder' : 'Rename document'}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="flex flex-col gap-2">
-            <Input
-              autoFocus
-              value={renameValue}
-              onFocus={(e) => e.target.select()}
-              onChange={(e) => {
-                setRenameValue(e.target.value)
-                if (renameError) setRenameError(null)
-              }}
-              onKeyDown={(e) => {
-                if (isSubmitKey(e)) void commitRename()
-              }}
-            />
-            {renameError && <p className="text-xs text-destructive">{renameError}</p>}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={closeRename} disabled={renameSubmitting}>
-              Cancel
-            </Button>
-            <Button
-              disabled={!renameValue.trim() || renameSubmitting}
-              onClick={() => void commitRename()}
-            >
-              Save
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   )
 }
@@ -454,7 +398,9 @@ function WorkspaceTreeNode({
   onToggleFolder,
   onSelectDocument,
   onNewDocumentInFolder,
+  renamingPath,
   onRename,
+  onRenameDone,
   onTrashDocument,
   onRemoveTopLevel
 }: {
@@ -468,34 +414,33 @@ function WorkspaceTreeNode({
   onToggleFolder: (path: string) => void
   onSelectDocument: (path: string, newWindow: boolean) => void
   onNewDocumentInFolder: (folderPath: string) => void
+  renamingPath: string | null
   onRename: (node: WorkspaceNode) => void
+  /** With the new name, or null if it's to stay as it was. */
+  onRenameDone: (node: WorkspaceNode, name: string | null) => void
   onTrashDocument: (node: WorkspaceDocumentItem) => void
   onRemoveTopLevel: (path: string) => void
 }): React.JSX.Element {
   const indent = 6 + depth * 14
+  const renaming = renamingPath === node.path
   const revealLabel = isMac ? 'Show in Finder' : 'Show in Folder'
 
   if (node.kind === 'folder') {
     const isExpanded = !collapsed.has(node.path) && !node.missing
 
-    const onContextMenu = async (e: React.MouseEvent): Promise<void> => {
+    const onContextMenu = (e: React.MouseEvent): void => {
       e.preventDefault()
-      const items: ContextMenuItem[] = []
-      if (!node.missing) {
-        items.push({ id: 'new', label: 'New Document…' })
-        items.push({ id: 'rename', label: 'Rename' })
-        items.push({ id: 'reveal', label: revealLabel })
-      }
-      if (isTopLevel) {
-        if (items.length > 0) items.push({ id: 'sep', label: '', type: 'separator' })
-        items.push({ id: 'remove', label: 'Remove from Sidebar' })
-      }
-      if (items.length === 0) return
-      const action = await window.api.showContextMenu(items)
-      if (action === 'new') onNewDocumentInFolder(node.path)
-      else if (action === 'rename') onRename(node)
-      else if (action === 'reveal') void window.api.revealWorkspaceItem(node.path)
-      else if (action === 'remove') onRemoveTopLevel(node.path)
+      void showMenu([
+        !node.missing && { label: 'New Document…', run: () => onNewDocumentInFolder(node.path) },
+        '-',
+        !node.missing && { label: 'Rename', run: () => onRename(node) },
+        !node.missing && {
+          label: revealLabel,
+          run: () => void window.api.revealWorkspaceItem(node.path)
+        },
+        '-',
+        isTopLevel && { label: 'Remove from Sidebar', run: () => onRemoveTopLevel(node.path) }
+      ])
     }
 
     return (
@@ -503,44 +448,57 @@ function WorkspaceTreeNode({
         <div
           style={{ paddingLeft: indent }}
           title={node.missing ? `${node.displayPath} (missing)` : node.displayPath}
-          onContextMenu={(e) => void onContextMenu(e)}
+          onContextMenu={onContextMenu}
           className={cn(
-            'group flex h-7 items-center gap-1 rounded-md pr-1 text-[13px] transition-colors hover:bg-sidebar-accent/70',
+            'group flex h-7 items-center gap-1 rounded-md pr-1 text-sm',
             node.missing && 'opacity-55'
           )}
         >
           <button
             type="button"
+            data-sidebar-item
+            data-depth={depth}
             aria-disabled={node.missing}
+            aria-expanded={node.missing ? undefined : isExpanded}
             onClick={() => {
               if (!node.missing) onToggleFolder(node.path)
             }}
-            className="flex min-w-0 flex-1 cursor-default items-center gap-1.5 py-1 text-left"
+            className={cn(
+              'flex h-full min-w-0 items-center gap-1.5 rounded-md text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
+              !renaming && 'flex-1'
+            )}
           >
             {node.missing ? (
               <AlertCircle className="size-3.5 shrink-0 text-muted-foreground" />
-            ) : isExpanded ? (
-              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
             ) : (
-              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+              <ChevronRight
+                className={cn(
+                  'size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform duration-150',
+                  isExpanded && 'rotate-90'
+                )}
+              />
             )}
-            {isExpanded ? (
-              <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
-            ) : (
-              <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-            )}
-            <span className="min-w-0 flex-1 truncate font-medium">{node.name}</span>
+            <Folder className="size-4 shrink-0 text-(--sidebar-icon)" />
+            {!renaming && <span className="min-w-0 flex-1 truncate">{node.name}</span>}
           </button>
+          {renaming && (
+            <InlineRename
+              name={node.name}
+              label={`Name of folder ${node.name}`}
+              className="min-w-0 flex-1"
+              onDone={(name) => onRenameDone(node, name)}
+            />
+          )}
 
-          {!node.missing && (
+          {!node.missing && !renaming && (
             <button
               type="button"
-              title={`New document in ${node.name}`}
+              title={`New Document in “${node.name}”`}
               onClick={(e) => {
                 e.stopPropagation()
                 onNewDocumentInFolder(node.path)
               }}
-              className="flex size-5 shrink-0 items-center justify-center rounded opacity-0 transition-opacity hover:bg-sidebar-accent group-hover:opacity-100 focus-visible:opacity-100"
+              className="flex size-5 shrink-0 items-center justify-center rounded opacity-0 outline-none hover:bg-sidebar-accent group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50"
             >
               <Plus className="size-3.5 text-muted-foreground" />
             </button>
@@ -548,7 +506,7 @@ function WorkspaceTreeNode({
         </div>
 
         {isExpanded && (
-          <ul className="mt-0.5 flex flex-col gap-0.5">
+          <ul className="flex flex-col">
             {node.children.length > 0 ? (
               node.children.map((child) => (
                 <WorkspaceTreeNode
@@ -563,17 +521,19 @@ function WorkspaceTreeNode({
                   onToggleFolder={onToggleFolder}
                   onSelectDocument={onSelectDocument}
                   onNewDocumentInFolder={onNewDocumentInFolder}
+                  renamingPath={renamingPath}
                   onRename={onRename}
+                  onRenameDone={onRenameDone}
                   onTrashDocument={onTrashDocument}
                   onRemoveTopLevel={onRemoveTopLevel}
                 />
               ))
             ) : (
               <li
-                style={{ paddingLeft: indent + 24 }}
-                className="py-1 text-xs text-muted-foreground/70"
+                style={{ paddingLeft: indent + 18 }}
+                className="flex h-7 items-center text-xs text-muted-foreground"
               >
-                No .crow files
+                No documents
               </li>
             )}
           </ul>
@@ -585,68 +545,70 @@ function WorkspaceTreeNode({
   const isActive = node.path === activeDocumentPath
   const isSwitching = node.path === switchingPath
 
-  const onContextMenu = async (e: React.MouseEvent): Promise<void> => {
+  const onContextMenu = (e: React.MouseEvent): void => {
     e.preventDefault()
-    const items: ContextMenuItem[] = []
-    if (!node.missing) {
-      if (!isActive) {
-        items.push({ id: 'open', label: 'Open' })
-        items.push({ id: 'openNewWindow', label: 'Open in New Window' })
-      }
-      items.push({ id: 'rename', label: 'Rename' })
-      items.push({ id: 'reveal', label: revealLabel })
-    }
-    if (isTopLevel) {
-      if (items.length > 0) items.push({ id: 'sep', label: '', type: 'separator' })
-      items.push({ id: 'remove', label: 'Remove from Sidebar' })
-    }
-    if (!node.missing) {
-      if (items.length > 0 && !isTopLevel) {
-        items.push({ id: 'sep-trash', label: '', type: 'separator' })
-      }
-      items.push({ id: 'trash', label: 'Move to Trash', danger: true })
-    }
-    if (items.length === 0) return
-    const action = await window.api.showContextMenu(items)
-    if (action === 'open') onSelectDocument(node.path, false)
-    else if (action === 'openNewWindow') onSelectDocument(node.path, true)
-    else if (action === 'rename') onRename(node)
-    else if (action === 'reveal') void window.api.revealWorkspaceItem(node.path)
-    else if (action === 'remove') onRemoveTopLevel(node.path)
-    else if (action === 'trash') onTrashDocument(node)
+    void showMenu([
+      !node.missing &&
+        !isActive && { label: 'Open', run: () => onSelectDocument(node.path, false) },
+      !node.missing &&
+        !isActive && { label: 'Open in New Window', run: () => onSelectDocument(node.path, true) },
+      '-',
+      !node.missing && { label: 'Rename', run: () => onRename(node) },
+      !node.missing && {
+        label: revealLabel,
+        run: () => void window.api.revealWorkspaceItem(node.path)
+      },
+      '-',
+      isTopLevel && { label: 'Remove from Sidebar', run: () => onRemoveTopLevel(node.path) },
+      !node.missing && { label: 'Move to Trash', run: () => onTrashDocument(node) }
+    ])
+  }
+
+  const icon = node.missing ? (
+    <AlertCircle className="size-4 shrink-0 text-muted-foreground" />
+  ) : (
+    <FileText className="size-4 shrink-0 text-(--sidebar-icon)" />
+  )
+  // Its icon lines up with those of the folders beside it.
+  const paddingLeft = indent + 18
+
+  if (renaming) {
+    return (
+      <li style={{ paddingLeft }} className="flex h-7 items-center gap-1 pr-1">
+        {icon}
+        <InlineRename
+          name={node.name}
+          label={`Name of document ${node.name}`}
+          className="min-w-0 flex-1"
+          onDone={(name) => onRenameDone(node, name)}
+        />
+      </li>
+    )
   }
 
   return (
     <li>
       <button
         type="button"
+        data-sidebar-item
+        data-depth={depth}
         aria-disabled={node.missing}
-        style={{ paddingLeft: indent + (depth === 0 ? 4 : 18) }}
+        aria-current={isActive ? 'true' : undefined}
+        style={{ paddingLeft }}
         title={node.missing ? `${node.displayPath} (missing)` : node.displayPath}
         onClick={(e) => {
           if (node.missing) return
           onSelectDocument(node.path, e.metaKey || e.ctrlKey)
         }}
-        onContextMenu={(e) => void onContextMenu(e)}
+        onContextMenu={onContextMenu}
         className={cn(
-          'flex h-7 w-full cursor-default items-center gap-1.5 rounded-md pr-2 text-left text-[13px] transition-colors',
-          isActive
-            ? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground'
-            : 'hover:bg-sidebar-accent/70',
+          'flex h-7 w-full items-center gap-1.5 rounded-md pr-2 text-left text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
+          isActive && 'bg-sidebar-accent',
           node.missing && 'opacity-55',
           isSwitching && 'opacity-70'
         )}
       >
-        {node.missing ? (
-          <AlertCircle className="size-3.5 shrink-0 text-muted-foreground" />
-        ) : (
-          <FileText
-            className={cn(
-              'size-3.5 shrink-0',
-              isActive ? 'text-sidebar-accent-foreground' : 'text-muted-foreground'
-            )}
-          />
-        )}
+        {icon}
         <span className="min-w-0 flex-1 truncate">{node.name}</span>
       </button>
     </li>

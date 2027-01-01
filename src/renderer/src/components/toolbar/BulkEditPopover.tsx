@@ -79,7 +79,6 @@ export function BulkEditPopover({
           <Button
             variant="outline"
             size="sm"
-            className="h-7 gap-1.5 px-2 text-[13px] font-normal"
           >
             <PencilLine className="size-3.5" />
             Edit

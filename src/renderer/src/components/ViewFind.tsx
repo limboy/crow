@@ -12,6 +12,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cellValue, displayValue } from '@/lib/fields'
 import { isMac } from '@/lib/format'
+import { useMenuCommand } from '@/lib/menuCommands'
 import { cn } from '@/lib/utils'
 
 interface FindCellMatch {
@@ -145,6 +146,10 @@ export function useViewFind(
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [openFind])
 
+  useMenuCommand('find', openFind)
+  useMenuCommand('findNext', matches.length > 0 ? next : undefined)
+  useMenuCommand('findPrevious', matches.length > 0 ? previous : undefined)
+
   useEffect(() => {
     if (currentIndex < 0) return
     const frame = requestAnimationFrame(() => {
@@ -204,7 +209,11 @@ export function ViewFindControl({
 }): React.JSX.Element {
   const keys = isMac ? '⌘F' : 'Ctrl+F'
   const hasMatches = find.matches.length > 0
-  const count = hasMatches ? `${find.currentIndex + 1} of ${find.matches.length}` : '0 of 0'
+  const count = hasMatches
+    ? `${find.currentIndex + 1} of ${find.matches.length}`
+    : find.query.trim()
+      ? 'Not found'
+      : ''
 
   return (
     <Popover
@@ -223,15 +232,15 @@ export function ViewFindControl({
               'shrink-0 text-muted-foreground focus-visible:border-transparent focus-visible:ring-0',
               className
             )}
-            title={`Find in view (${keys})`}
+            title={`Find in View (${keys})`}
             aria-label="Find in view"
           >
             <Search />
           </Button>
         }
       />
-      <PopoverContent align="end" side="bottom" sideOffset={8} className="w-80 p-1">
-        <InputGroup className="h-8 w-full has-[[data-slot=input-group-control]:focus-visible]:border-input has-[[data-slot=input-group-control]:focus-visible]:ring-0">
+      <PopoverContent align="end" side="bottom" sideOffset={8} className="w-80 rounded-[10px] p-1.5">
+        <InputGroup className="w-full has-[[data-slot=input-group-control]:focus-visible]:border-input has-[[data-slot=input-group-control]:focus-visible]:ring-0">
           <InputGroupInput
             autoFocus
             data-view-find-input="true"

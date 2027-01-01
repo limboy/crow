@@ -84,7 +84,7 @@ export function FullValue({
           href={String(value)}
           target="_blank"
           rel="noreferrer"
-          className="break-all text-base text-blue-600 underline-offset-2 select-text hover:underline dark:text-blue-400"
+          className="break-all text-base text-link underline-offset-2 select-text hover:underline"
         >
           {String(value)}
         </a>
@@ -109,7 +109,7 @@ export function FullValue({
             type="button"
             title={`Play ${videoLabel(video)}`}
             onClick={() => void window.api.openVideo(video.url)}
-            className="relative inline-flex max-w-full cursor-pointer items-center justify-center overflow-hidden rounded-md border bg-muted/60"
+            className="relative inline-flex max-w-full items-center justify-center overflow-hidden rounded-md border bg-muted/60"
           >
             {video.poster ? (
               <>

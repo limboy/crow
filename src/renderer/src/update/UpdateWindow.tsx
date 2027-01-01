@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ReleaseNote, UpdateState } from '@shared/types'
+import appIcon from '@/assets/app-icon.png'
 import { Button } from '@/components/ui/button'
 import { noteElements } from './noteElements'
 
@@ -36,7 +37,8 @@ export function UpdateWindow(): React.JSX.Element | null {
   if (!state) return null
 
   return (
-    <div className="flex h-full p-5 text-sm select-none">
+    <div className="flex h-full gap-4 bg-window p-5 text-sm">
+      <img src={appIcon} alt="" draggable={false} className="size-14 shrink-0 rounded-[22%]" />
       {'version' in state ? (
         <AvailableUpdate state={state} installed={installed} />
       ) : (
@@ -117,7 +119,7 @@ function AvailableUpdate({
           size="sm"
           variant="ghost"
           disabled={!ready}
-          className="-ml-2.5 text-muted-foreground"
+          className="-ml-2.5"
           onClick={() => void window.updateApi.skip()}
         >
           Skip This Version
@@ -153,15 +155,15 @@ function ReleaseNotes({ notes }: { notes: ReleaseNote[] }): React.JSX.Element {
     <div
       tabIndex={0}
       aria-label="Release notes"
-      className="min-h-0 flex-1 overflow-y-auto rounded-md border bg-muted/30 px-4 py-3 outline-none select-text focus-visible:border-ring"
+      className="min-h-0 flex-1 overflow-y-auto rounded-md border border-input bg-control px-4 py-3 outline-none select-text focus-visible:border-ring dark:bg-black/15"
     >
       {parsed.length === 0 && (
         <p className="text-xs text-muted-foreground">No release notes for this version.</p>
       )}
       {parsed.map(({ version, content }) => (
         <section key={version} className="not-first:mt-5">
-          <h2 className="mb-1.5 text-[13px] font-semibold">{version}</h2>
-          <div className="release-notes text-[13px] leading-relaxed">{content}</div>
+          <h2 className="mb-1.5 text-sm font-semibold">{version}</h2>
+          <div className="release-notes text-sm leading-relaxed">{content}</div>
         </section>
       ))}
     </div>
@@ -177,13 +179,13 @@ function ProgressBar({ label, percent }: { label: string; percent?: number }): R
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={percent === undefined ? undefined : Math.round(percent)}
-      className="mt-1 h-1.5 shrink-0 overflow-hidden rounded-full bg-muted"
+      className="mt-1 h-1.5 shrink-0 overflow-hidden rounded-full bg-foreground/10"
     >
       <div
         className={
           percent === undefined
-            ? 'h-full w-full animate-pulse rounded-full bg-blue-500/60'
-            : 'h-full rounded-full bg-blue-500 transition-[width] duration-300'
+            ? 'h-full w-full animate-pulse rounded-full bg-primary/60'
+            : 'h-full rounded-full bg-primary transition-[width] duration-300'
         }
         style={percent === undefined ? undefined : { width: `${percent}%` }}
       />

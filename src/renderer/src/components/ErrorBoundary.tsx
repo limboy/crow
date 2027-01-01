@@ -36,7 +36,7 @@ export class ErrorBoundary extends Component<
           <p className="mt-1 max-w-md text-sm break-words text-muted-foreground">{error.message}</p>
         </div>
         <Button variant="outline" size="sm" onClick={() => this.setState({ error: null })}>
-          Try again
+          Try Again
         </Button>
       </div>
     )

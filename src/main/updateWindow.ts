@@ -2,6 +2,7 @@ import { BrowserWindow, shell } from 'electron'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
 import type { UpdateState } from '@shared/types'
+import { followSystemAppearance } from './appearance'
 import { isSafeLink } from './links'
 
 /**
@@ -87,6 +88,7 @@ export function showUpdateWindow(state: UpdateState): void {
     }
   })
   updateWin = win
+  followSystemAppearance(win)
 
   win.on('closed', () => {
     if (updateWin === win) updateWin = null

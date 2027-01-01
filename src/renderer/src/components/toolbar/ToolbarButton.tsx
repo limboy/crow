@@ -17,13 +17,13 @@ export const ToolbarButton = forwardRef<HTMLButtonElement, ToolbarButtonProps>(
         ref={ref}
         variant="ghost"
         size="sm"
-        className={cn('h-7 gap-1.5 px-2 text-[13px] font-normal', active && 'bg-accent', className)}
+        className={cn('gap-1.5 px-2', active && 'bg-foreground/8', className)}
         {...props}
       >
         <Icon className="size-3.5 text-muted-foreground" />
         {label}
         {count !== undefined && (
-          <span className="rounded-sm bg-primary/10 px-1 text-xs font-medium tabular-nums">
+          <span className="min-w-4 rounded-full bg-primary px-1 text-center text-[11px] leading-4 font-medium text-primary-foreground tabular-nums">
             {count}
           </span>
         )}

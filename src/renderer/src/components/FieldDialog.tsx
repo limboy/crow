@@ -345,7 +345,7 @@ export function FieldDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{field ? 'Edit field' : 'New field'}</DialogTitle>
+          <DialogTitle>{field ? 'Edit Field' : 'New Field'}</DialogTitle>
         </DialogHeader>
 
         <div className="flex flex-col gap-4">
@@ -631,7 +631,7 @@ export function FieldDialog({
                       }}
                     >
                       <Plus className="size-3" />
-                      Add condition
+                      Add Condition
                     </Button>
                   </div>
                 </div>
@@ -651,7 +651,7 @@ export function FieldDialog({
                           <Button
                             variant="outline"
                             size="icon"
-                            className="size-8 shrink-0"
+                            className="shrink-0"
                             aria-label={`Color of ${choice.name}`}
                           >
                             <span
@@ -682,7 +682,6 @@ export function FieldDialog({
                       </DropdownMenuContent>
                     </DropdownMenu>
                     <Input
-                      className="h-8"
                       value={choice.name}
                       onChange={(e) =>
                         setChoices((prev) =>
@@ -693,7 +692,7 @@ export function FieldDialog({
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="size-8 shrink-0 text-muted-foreground"
+                      className="shrink-0 text-muted-foreground"
                       aria-label={`Remove ${choice.name}`}
                       onClick={() => setChoices((prev) => prev.filter((c) => c.id !== choice.id))}
                     >
@@ -703,7 +702,6 @@ export function FieldDialog({
                 ))}
                 <div className="flex items-center gap-1.5">
                   <Input
-                    className="h-8"
                     placeholder="Add an option…"
                     value={newChoice}
                     onChange={(e) => setNewChoice(e.target.value)}
@@ -717,7 +715,7 @@ export function FieldDialog({
                   <Button
                     variant="outline"
                     size="icon"
-                    className="size-8 shrink-0"
+                    className="shrink-0"
                     aria-label="Add option"
                     onClick={addChoice}
                     disabled={!newChoice.trim()}
@@ -735,7 +733,7 @@ export function FieldDialog({
             Cancel
           </Button>
           <Button onClick={handleSubmit} disabled={!canSubmit}>
-            {field ? 'Save' : 'Create field'}
+            {field ? 'Save' : 'Create Field'}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -783,7 +781,6 @@ function NumberFormatSection({
             <div className="flex flex-col gap-1">
               <Label className="text-xs">Symbol</Label>
               <Input
-                className="h-8"
                 value={value.currency ?? '$'}
                 onChange={(e) => onChange({ ...value, currency: e.target.value })}
                 placeholder="$"
@@ -795,7 +792,6 @@ function NumberFormatSection({
               <Label className="text-xs">Max value</Label>
               <Input
                 type="number"
-                className="h-8"
                 value={value.progressMax ?? 100}
                 onChange={(e) => {
                   const num = Number(e.target.value)

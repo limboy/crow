@@ -11,8 +11,9 @@ export function ChoiceBadge({
 }): React.JSX.Element {
   return (
     <span
+      data-slot="choice"
       className={cn(
-        'inline-flex max-w-full items-center truncate rounded-md px-1.5 py-0.5 text-xs font-medium',
+        'inline-flex max-w-full items-center truncate rounded-[5px] px-1.5 py-0.5 text-xs font-medium',
         CHOICE_BADGE_CLASSES[choice.color],
         className
       )}

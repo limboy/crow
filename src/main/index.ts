@@ -7,7 +7,8 @@ import { registerAudioProtocol } from './audio'
 import { registerVideoProtocol } from './video'
 import { registerAttachmentProtocol } from './attachments'
 import { initAutoUpdater } from './updater'
-import { refreshAppMenu } from './menu'
+import { watchSystemAppearance } from './appearance'
+import { refreshAppMenu, watchMenuState } from './menu'
 import { disposeWorkspace } from './workspace'
 import { BUNDLE_EXT } from './archive'
 import {
@@ -81,6 +82,8 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     setRecentListener(refreshAppMenu)
+    watchSystemAppearance()
+    watchMenuState()
     refreshAppMenu()
     registerImageProtocol()
     registerAudioProtocol()

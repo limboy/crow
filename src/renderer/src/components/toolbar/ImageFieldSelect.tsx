@@ -61,8 +61,8 @@ export function ImageFieldSelect({
           }
         >
           <DropdownMenuGroup>
-            <DropdownMenuLabel className="text-xs text-muted-foreground">
-              {label} by
+            <DropdownMenuLabel>
+              {label}
             </DropdownMenuLabel>
             {fields.map((field) => {
               const info = fieldTypeInfo(field.type)
@@ -78,7 +78,6 @@ export function ImageFieldSelect({
           <DropdownMenuRadioItem
             value={NONE_VALUE}
             closeOnClick
-            className="text-muted-foreground"
           >
             {noneLabel}
           </DropdownMenuRadioItem>

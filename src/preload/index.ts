@@ -1,5 +1,12 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { Api, ConfirmDialogOptions, ContextMenuItem, Project } from '@shared/types'
+import type {
+  Api,
+  ConfirmDialogOptions,
+  ContextMenuItem,
+  MenuCommand,
+  MenuState,
+  Project
+} from '@shared/types'
 
 // Resolve OS drop paths in the preload's own world during capture phase, before
 // File objects cross the contextBridge (where webUtils.getPathForFile can fail
@@ -33,12 +40,29 @@ window.addEventListener(
 )
 
 const api: Api = {
-  showContextMenu: (items: ContextMenuItem[]) => ipcRenderer.invoke('menu:popup', items),
+  showContextMenu: (items: ContextMenuItem[], at?: { x: number; y: number }) =>
+    ipcRenderer.invoke('menu:popup', items, at),
+  setMenuState: (state: MenuState) => ipcRenderer.send('menu:state', state),
+  onMenuCommand: (callback: (command: MenuCommand) => void) => {
+    const listener = (_e: unknown, command: MenuCommand): void => callback(command)
+    ipcRenderer.on('menu:command', listener)
+    return () => {
+      ipcRenderer.removeListener('menu:command', listener)
+    }
+  },
+  onMenuSelectView: (callback: (viewId: string) => void) => {
+    const listener = (_e: unknown, viewId: string): void => callback(viewId)
+    ipcRenderer.on('menu:selectView', listener)
+    return () => {
+      ipcRenderer.removeListener('menu:selectView', listener)
+    }
+  },
   showConfirmDialog: (options: ConfirmDialogOptions) => ipcRenderer.invoke('dialog:confirm', options),
   newDocument: () => ipcRenderer.invoke('documents:new'),
   openDocument: (path?: string) => ipcRenderer.invoke('documents:open', path),
   switchDocument: (path: string) => ipcRenderer.invoke('documents:switch', path),
   getDocumentPath: (id: string) => ipcRenderer.invoke('documents:path', id),
+  showDocumentPathMenu: () => ipcRenderer.invoke('documents:pathMenu'),
   getRecentDocuments: () => ipcRenderer.invoke('documents:recent'),
   getDocumentSummary: (path: string) => ipcRenderer.invoke('documents:summary', path),
   removeRecentDocument: (path: string) => ipcRenderer.invoke('documents:forgetRecent', path),
@@ -66,13 +90,6 @@ const api: Api = {
     ipcRenderer.on('workspace:changed', listener)
     return () => {
       ipcRenderer.removeListener('workspace:changed', listener)
-    }
-  },
-  onToggleSidebar: (callback: () => void) => {
-    const listener = (): void => callback()
-    ipcRenderer.on('workspace:toggleSidebar', listener)
-    return () => {
-      ipcRenderer.removeListener('workspace:toggleSidebar', listener)
     }
   },
   getDroppedFilePaths: (files?: File[]) => {

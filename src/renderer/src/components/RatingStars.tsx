@@ -37,7 +37,6 @@ export function RatingStars({
               // the way toggling a checkbox off does.
               onChange(n === value ? undefined : n)
             }}
-            className="cursor-pointer"
           >
             {star}
           </button>

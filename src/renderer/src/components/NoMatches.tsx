@@ -10,10 +10,10 @@ export function NoMatches({
   className?: string
 }): React.JSX.Element {
   return (
-    <div className={cn('flex items-center gap-2 text-[13px] text-muted-foreground', className)}>
+    <div className={cn('flex items-center gap-2 text-sm text-muted-foreground', className)}>
       No records match the filters.
       <Button variant="outline" size="xs" onClick={onClear}>
-        Clear filters
+        Clear Filters
       </Button>
     </div>
   )

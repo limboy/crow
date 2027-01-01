@@ -1,4 +1,10 @@
-import { BrowserWindow, dialog, ipcMain, Menu } from 'electron'
+import {
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  type MenuItemConstructorOptions
+} from 'electron'
 import type { ConfirmDialogOptions, ContextMenuItem, Project } from '@shared/types'
 import { saveProject } from './storage'
 import { importImageData, pickImage, saveImageAs } from './images'
@@ -73,7 +79,7 @@ export function registerIpc(): void {
     saveAttachmentAs(BrowserWindow.fromWebContents(e.sender), url, name)
   )
 
-  ipcMain.handle('menu:popup', (e, items: ContextMenuItem[]) => {
+  ipcMain.handle('menu:popup', (e, items: ContextMenuItem[], at?: { x: number; y: number }) => {
     const win = BrowserWindow.fromWebContents(e.sender) ?? undefined
     return new Promise<string | null>((resolve) => {
       let resolved = false
@@ -82,14 +88,23 @@ export function registerIpc(): void {
         resolved = true
         resolve(id)
       }
-      const menu = Menu.buildFromTemplate(
-        items.map((item) =>
-          item.type === 'separator'
-            ? { type: 'separator' as const }
-            : { label: item.label, click: () => settle(item.id) }
-        )
-      )
-      menu.popup({ window: win, callback: () => settle(null) })
+      const template = (entries: ContextMenuItem[]): MenuItemConstructorOptions[] =>
+        entries.map((item) => {
+          if (item.type === 'separator') return { type: 'separator' }
+          const shared = { label: item.label, enabled: item.enabled ?? true }
+          if (item.submenu) return { ...shared, submenu: template(item.submenu) }
+          const click = (): void => settle(item.id)
+          return item.checked === undefined
+            ? { ...shared, click }
+            : { ...shared, click, type: 'checkbox', checked: item.checked }
+        })
+      // The page measures in its own pixels, which zooming makes bigger.
+      const zoom = e.sender.getZoomFactor()
+      Menu.buildFromTemplate(template(items)).popup({
+        window: win,
+        ...(at ? { x: Math.round(at.x * zoom), y: Math.round(at.y * zoom) } : {}),
+        callback: () => settle(null)
+      })
     })
   })
 

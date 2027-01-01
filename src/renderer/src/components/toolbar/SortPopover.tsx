@@ -35,11 +35,11 @@ export function SortPopover({
           />
         }
       />
-      <PopoverContent className="w-96 p-3" align="start">
+      <PopoverContent className="w-96 gap-2.5 p-3" align="start">
         {sorts.length === 0 ? (
-          <p className="mb-2 text-sm text-muted-foreground">No sorts applied.</p>
+          <p className="text-sm text-muted-foreground">No sorts applied.</p>
         ) : (
-          <div className="mb-2 flex flex-col gap-1.5">
+          <div className="flex flex-col gap-1.5">
             {sorts.map((sort, index) => {
               const field = fields.find((f) => f.id === sort.fieldId)
               if (!field) return null
@@ -104,7 +104,7 @@ export function SortPopover({
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="size-7 shrink-0 text-muted-foreground"
+                    className="shrink-0 text-muted-foreground"
                     aria-label={`Stop sorting by ${field.name}`}
                     onClick={() => onChange(sorts.filter((_, i) => i !== index))}
                   >
@@ -125,7 +125,7 @@ export function SortPopover({
             }
           >
             <Plus data-icon="inline-start" />
-            Add sort
+            Add Sort
           </Button>
         )}
       </PopoverContent>

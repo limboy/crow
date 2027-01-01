@@ -18,7 +18,7 @@ export function RecordBadge({
   return (
     <span
       className={cn(
-        'group/badge relative inline-flex max-w-full items-center rounded-md border bg-muted/60 px-1.5 py-0.5 text-xs',
+        'group/badge relative inline-flex max-w-full items-center rounded-[5px] border bg-muted/60 px-1.5 py-0.5 text-xs',
         className
       )}
     >
@@ -31,7 +31,7 @@ export function RecordBadge({
           tabIndex={-1}
           aria-label={`Open ${label}`}
           title={`Open ${label}`}
-          className="absolute inset-y-0 right-0 hidden cursor-pointer items-center rounded-r-md bg-muted px-1 text-muted-foreground group-hover/badge:flex hover:text-foreground"
+          className="absolute inset-y-0 right-0 hidden items-center rounded-r-[5px] bg-muted px-1 text-muted-foreground group-hover/badge:flex hover:text-foreground"
           onClick={(e) => {
             e.stopPropagation()
             onOpen()
@@ -58,7 +58,7 @@ export function RecordLink({
     <button
       type="button"
       title={`Open ${label}`}
-      className="inline-flex max-w-full items-center rounded-md border bg-muted/60 px-1.5 py-0.5 text-xs outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      className="inline-flex max-w-full items-center rounded-[5px] border bg-muted/60 px-1.5 py-0.5 text-xs outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       onClick={(e) => {
         e.stopPropagation()
         onOpen()

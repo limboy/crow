@@ -4,8 +4,8 @@ import { PanelLeft } from 'lucide-react'
 import { Route, Routes } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { isMac } from '@/lib/format'
+import { listenToMenuBar } from '@/lib/menuCommands'
 import { flushPendingSaves, reloadProjects } from '@/lib/saving'
-import { cn } from '@/lib/utils'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { useWorkspace, WorkspaceProvider } from '@/components/WorkspaceContext'
 import { WorkspaceSidebar } from '@/components/WorkspaceSidebar'
@@ -17,7 +17,7 @@ const hasFiles = (e: React.DragEvent): boolean => Array.from(e.dataTransfer.type
 function AppShell(): React.JSX.Element {
   const { handleDroppedPaths, standalone, sidebarOpen, switchingPath, toggleSidebar } =
     useWorkspace()
-  const toggleShortcut = isMac ? '⌘\\' : 'Ctrl+\\'
+  const toggleShortcut = isMac ? '⌃⌘S' : 'Ctrl+\\'
 
   const onDragOver = (e: React.DragEvent): void => {
     if (standalone || !hasFiles(e)) return
@@ -42,12 +42,12 @@ function AppShell(): React.JSX.Element {
     <div
       onDragOver={onDragOver}
       onDrop={onDrop}
-      className="relative flex h-full min-h-0 bg-background"
+      className="relative flex h-full min-h-0"
     >
       <WorkspaceSidebar />
       {/* Out of reach while the window switches documents: anything typed into
           the old one now would have nowhere to go once the new one arrives. */}
-      <div className="h-full min-h-0 min-w-0 flex-1" inert={switchingPath !== null}>
+      <div className="h-full min-h-0 min-w-0 flex-1 bg-background" inert={switchingPath !== null}>
         <ErrorBoundary message="Something went wrong in this window.">
           <Routes>
             <Route path="/" element={<WelcomePage />} />
@@ -59,10 +59,7 @@ function AppShell(): React.JSX.Element {
         <Button
           variant="ghost"
           size="icon"
-          className={cn(
-            'no-drag absolute top-2.25 z-10 size-7 text-muted-foreground',
-            isMac ? 'left-21.5' : 'left-2'
-          )}
+          className="no-drag absolute top-2.5 left-[calc(var(--titlebar-inset)+6px)] z-10 text-muted-foreground transition-[left] duration-200"
           title={`${sidebarOpen ? 'Hide' : 'Show'} Sidebar (${toggleShortcut})`}
           onClick={toggleSidebar}
         >
@@ -86,6 +83,8 @@ export default function App(): React.JSX.Element {
   // Before the window closes (or the app quits, or Save is pressed), every
   // edit this window is still holding back has to reach the document.
   useEffect(() => window.api.onFlushRequest(flushPendingSaves), [])
+
+  useEffect(listenToMenuBar, [])
 
   return (
     <WorkspaceProvider>

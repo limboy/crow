@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
 import {
   existsSync,
   promises as fs,
@@ -886,6 +886,31 @@ export async function saveDocument(win: BrowserWindow | null | undefined): Promi
   if (doc) await flushRenderer(doc.win)
 }
 
+/** Shows the window's document in Finder. */
+export function revealDocumentOf(win: BrowserWindow | null | undefined): void {
+  const doc = docForWindow(win)
+  if (doc) shell.showItemInFolder(doc.path)
+}
+
+/** The menu a Mac document window's title has: the document, and each folder it's
+ *  in, up to the disk. Choosing one shows it in Finder. */
+async function showPathMenu(win: BrowserWindow | null): Promise<void> {
+  const doc = docForWindow(win)
+  if (!win || !doc) return
+  const paths = [doc.path]
+  while (dirname(paths[paths.length - 1]) !== paths[paths.length - 1]) {
+    paths.push(dirname(paths[paths.length - 1]))
+  }
+  const items = await Promise.all(
+    paths.map(async (path, index) => ({
+      label: index === 0 ? displayName(path) : basename(path) || path,
+      icon: await app.getFileIcon(path, { size: 'small' }).catch(() => undefined),
+      click: () => (index === 0 ? shell.showItemInFolder(path) : void shell.openPath(path))
+    }))
+  )
+  if (!win.isDestroyed()) Menu.buildFromTemplate(items).popup({ window: win })
+}
+
 /** Copies a document's folder. Permissions are copied too, and one that can't
  *  be written to is a reason to make a copy — so the copy's folders are made
  *  writable. */
@@ -966,6 +991,9 @@ export function registerDocumentIpc(): void {
   )
   ipcMain.handle('documents:switch', (e, path: string) =>
     switchDocument(BrowserWindow.fromWebContents(e.sender), path)
+  )
+  ipcMain.handle('documents:pathMenu', (e) =>
+    showPathMenu(BrowserWindow.fromWebContents(e.sender))
   )
   ipcMain.handle('documents:path', (_e, id: string) => getDocumentPath(id))
   ipcMain.handle('documents:recent', () => getRecentDocuments())

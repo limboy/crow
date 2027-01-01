@@ -39,7 +39,7 @@ export function UpdateButton({ className }: { className?: string }): React.JSX.E
       size="icon"
       title={label}
       onClick={() => void window.api.showUpdate()}
-      className={cn('size-7 text-blue-500 hover:text-blue-600 dark:hover:text-blue-400', className)}
+      className={cn('text-link hover:text-link', className)}
     >
       <CircleArrowDown className="size-4" />
       <span className="sr-only">{label}</span>
