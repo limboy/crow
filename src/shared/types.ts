@@ -443,16 +443,12 @@ export interface RecentDocument {
   displayPath: string
 }
 
-/** A glance at what's inside a document, for its card on the welcome screen. */
+/** What's inside a document, in brief, for the welcome screen's recent list. */
 export interface DocumentSummary {
   updatedAt: string
   tableCount: number
   /** Records across all its tables. */
   recordCount: number
-  /** The leading columns of its first table… */
-  fields: Field[]
-  /** …and their values in its first few records, one array per record. */
-  rows: unknown[][]
 }
 
 export interface WorkspaceDocumentItem {
@@ -569,8 +565,6 @@ export interface Api {
   getDocumentSummary: (path: string) => Promise<DocumentSummary | null>
   /** Takes one document off the recent list; the file itself is left alone. */
   removeRecentDocument: (path: string) => Promise<void>
-  /** Empties the recent list; the files themselves are left alone. */
-  clearRecentDocuments: () => Promise<void>
   /** Registers a callback for when the recent list changes — a document was
    *  opened or taken off it, or one was renamed or deleted on disk. Returns an unsubscribe. */
   onRecentDocumentsChanged: (callback: () => void) => () => void

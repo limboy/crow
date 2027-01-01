@@ -973,7 +973,6 @@ export function registerDocumentIpc(): void {
     readRecent().includes(path) ? readDocumentSummary(path) : null
   )
   ipcMain.handle('documents:forgetRecent', (_e, path: string) => forgetRecentDocument(path))
-  ipcMain.handle('documents:clearRecent', () => clearRecentDocuments())
   ipcMain.handle('documents:reveal', (_e, path: string) => revealRecentDocument(path))
   watchRecentFolders()
 }

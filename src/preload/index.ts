@@ -42,7 +42,6 @@ const api: Api = {
   getRecentDocuments: () => ipcRenderer.invoke('documents:recent'),
   getDocumentSummary: (path: string) => ipcRenderer.invoke('documents:summary', path),
   removeRecentDocument: (path: string) => ipcRenderer.invoke('documents:forgetRecent', path),
-  clearRecentDocuments: () => ipcRenderer.invoke('documents:clearRecent'),
   onRecentDocumentsChanged: (callback: () => void) => {
     const listener = (): void => callback()
     ipcRenderer.on('documents:recentChanged', listener)

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ComponentProps } from 'react'
 import { differenceInCalendarDays, parseISO } from 'date-fns'
 import { FilePlus2, FileText, FolderPlus, X } from 'lucide-react'
 import type { ContextMenuItem, DocumentSummary, RecentDocument } from '@shared/types'
@@ -15,7 +15,7 @@ const hasFiles = (e: React.DragEvent): boolean => Array.from(e.dataTransfer.type
 const shortcut = (key: string): string => (isMac ? `⌘${key}` : `Ctrl+${key}`)
 
 /** What a document looks like, for someone who hasn't got one yet. */
-const SAMPLE: Pick<DocumentSummary, 'fields' | 'rows'> = {
+const SAMPLE: ComponentProps<typeof DocumentPreview> = {
   fields: [
     { id: 'title', name: 'Title', type: 'text' },
     {
@@ -83,7 +83,7 @@ export default function WelcomePage(): React.JSX.Element {
     return window.api.onRecentDocumentsChanged(loadRecent)
   }, [])
 
-  // Each card fills in as its document is read. They may have been edited in
+  // Each row fills in as its document is read. They may have been edited in
   // another window since, so coming back to this one reads them again.
   useEffect(() => {
     if (!recent) return
@@ -191,24 +191,13 @@ export default function WelcomePage(): React.JSX.Element {
       >
         <div className="flex h-full flex-col overflow-y-auto px-8 py-8">
           {recent && recent.length > 0 && (
-            <div className="mx-auto flex w-full max-w-5xl flex-col gap-8">
+            <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
               {actions}
-              <section className="flex flex-col gap-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-medium">Recent</h2>
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    aria-label="Clear recent documents"
-                    className="-mr-2 text-muted-foreground"
-                    onClick={() => void window.api.clearRecentDocuments()}
-                  >
-                    Clear
-                  </Button>
-                </div>
-                <ul className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-x-5 gap-y-6">
+              <section className="flex flex-col gap-2">
+                <h2 className="text-sm font-medium">Recent</h2>
+                <ul className="-mx-2 flex flex-col">
                   {recent.map((doc) => (
-                    <RecentCard
+                    <RecentRow
                       key={doc.path}
                       doc={doc}
                       summary={summaries[doc.path]}
@@ -267,7 +256,7 @@ export default function WelcomePage(): React.JSX.Element {
   )
 }
 
-function RecentCard({
+function RecentRow({
   doc,
   summary,
   showFolder,
@@ -285,45 +274,40 @@ function RecentCard({
   const folder = doc.displayPath.replace(/[/\\][^/\\]*$/, '')
 
   return (
-    <li onContextMenu={onContextMenu} className="group relative min-w-0">
+    <li
+      onContextMenu={onContextMenu}
+      className="group flex items-center rounded-md pr-1.5 hover:bg-accent"
+    >
       <button
         type="button"
         title={doc.displayPath}
         onClick={onOpen}
-        className="group/open flex w-full cursor-default flex-col gap-2.5 rounded-lg text-left outline-none"
+        className="flex min-w-0 flex-1 cursor-default items-center gap-2 rounded-md px-2 py-2 text-left text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
-        <span className="block h-33 w-full overflow-hidden rounded-lg border bg-card transition-colors group-hover:border-foreground/30 group-focus-visible/open:border-ring group-focus-visible/open:ring-3 group-focus-visible/open:ring-ring/50">
-          {summary && summary.fields.length > 0 ? (
-            <DocumentPreview fields={summary.fields} rows={summary.rows} />
-          ) : (
-            summary !== undefined && (
-              <span className="flex h-full items-center justify-center">
-                <FileText className="size-6 text-muted-foreground/50" />
-              </span>
-            )
+        <FileText className="size-4 shrink-0 text-muted-foreground" />
+        <span className="flex min-w-0 flex-1 items-baseline gap-2">
+          <span className="max-w-full shrink-0 truncate">{doc.name}</span>
+          {showFolder && (
+            <span className="min-w-0 truncate text-xs text-muted-foreground">{folder}</span>
           )}
         </span>
-        <span className="flex w-full flex-col gap-0.5 px-0.5">
-          <span className="truncate text-sm font-medium">{doc.name}</span>
-          {/* Keeps its line while the document is being read. */}
-          <span className="flex min-h-4 justify-between gap-3 text-xs text-muted-foreground tabular-nums">
-            {summary === null && <span className="truncate">No preview available</span>}
-            {summary && (
-              <>
-                <span className="truncate">{contentsLabel(summary)}</span>
-                <span className="shrink-0">{editedLabel(summary.updatedAt, today)}</span>
-              </>
-            )}
-          </span>
-          {showFolder && <span className="truncate text-xs text-muted-foreground">{folder}</span>}
-        </span>
+        {summary && (
+          <>
+            <span className="shrink-0 pl-4 text-right text-xs text-muted-foreground tabular-nums">
+              {contentsLabel(summary)}
+            </span>
+            <span className="w-24 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+              {editedLabel(summary.updatedAt, today)}
+            </span>
+          </>
+        )}
       </button>
       <button
         type="button"
         title="Remove from Recent"
         aria-label={`Remove ${doc.name} from recent documents`}
         onClick={() => void window.api.removeRecentDocument(doc.path)}
-        className="absolute top-1.5 right-1.5 flex size-5 items-center justify-center rounded border bg-background text-muted-foreground opacity-0 transition-opacity outline-none group-hover:opacity-100 hover:text-foreground focus-visible:border-ring focus-visible:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity outline-none group-hover:opacity-100 hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         <X className="size-3.5" />
       </button>

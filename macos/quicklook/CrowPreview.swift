@@ -112,7 +112,7 @@ struct CrowPreview {
   }
 
   /// A number the way its field shows it: `formatNumberValue` in the app's
-  /// src/shared/cellValues.ts.
+  /// src/renderer/src/lib/fields.ts.
   static func number(_ value: NSNumber, format: [String: Any]?) -> String {
     guard let format else { return value.stringValue }
     let n = value.doubleValue

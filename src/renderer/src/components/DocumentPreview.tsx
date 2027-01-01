@@ -1,5 +1,5 @@
 import { Check } from 'lucide-react'
-import type { DocumentSummary, Field } from '@shared/types'
+import type { Field } from '@shared/types'
 import { ChoiceBadge } from '@/components/ChoiceBadge'
 import { RatingStars } from '@/components/RatingStars'
 import { choiceById, choicesByIds, displayValue } from '@/lib/fields'
@@ -29,12 +29,16 @@ function PreviewCell({ field, value }: { field: Field; value: unknown }): React.
   return <>{displayValue(field, value)}</>
 }
 
-/** The top of a document's first table, drawn small. It's a picture of the
- *  document rather than something to read out or use. */
+/** The top of a table, drawn small. It's a picture of a document rather than
+ *  something to read out or use. */
 export function DocumentPreview({
   fields,
   rows
-}: Pick<DocumentSummary, 'fields' | 'rows'>): React.JSX.Element {
+}: {
+  fields: Field[]
+  /** The fields' values, one array per record. */
+  rows: unknown[][]
+}): React.JSX.Element {
   return (
     <table aria-hidden className="w-full table-fixed border-collapse text-left text-[11px]">
       <thead>
