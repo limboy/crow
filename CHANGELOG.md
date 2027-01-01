@@ -6,6 +6,8 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 
 ## Unreleased
 
+## 4.6.0 - 2027-01-01
+
 - Crow looks and behaves much more like a Mac app. The sidebar takes on the colours behind the window, and buttons, switches, selections and menus use the accent colour you chose in System Settings. They turn grey while another app is in front.
 - Menus for documents, tables, views, columns, records and charts are now the system's own.
 - Renaming a table, view or anything in the sidebar happens right where its name is.
