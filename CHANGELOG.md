@@ -6,6 +6,8 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 
 ## Unreleased
 
+- An audio column set to play the next clip no longer stops when you scroll away from the clip being played, or when it starts again from the top. Scroll elsewhere and it plays on without pulling the table back.
+
 ## 4.6.0 - 2027-01-01
 
 - Crow looks and behaves much more like a Mac app. The sidebar takes on the colours behind the window, and buttons, switches, selections and menus use the accent colour you chose in System Settings. They turn grey while another app is in front.

@@ -32,6 +32,9 @@ export interface AudioPlayback {
   shuffleMode: AudioShuffleMode
   /** Asks the view to show `order`'s row and start its player. */
   requestPlay: (order: number) => void
+  /** Tells the view this cell's clip has started, however it was started, so
+   *  it can keep the row mounted: a player that unmounts falls silent. */
+  onPlay?: () => void
   /** Set by the view on the player it was just asked to start, and bumped on
    *  every request so the same cell can be started twice in a row. */
   autoPlayToken?: number
@@ -189,47 +192,6 @@ export function AudioPlayer({
   const [current, setCurrent] = useState(0)
 
   const isLocalAudio = src.startsWith('app-audio:')
-  const [blobUrl, setBlobUrl] = useState<string | null>(null)
-
-  // A new src is a different clip; drop the stale progress from the last one.
-  // For `app-audio:` clips, load via fetch() into a blob URL rather than handing
-  // the custom scheme directly to `<audio>`: Chromium's media pipeline cannot
-  // reliably stream/seek non-standard schemes and crashes the renderer in
-  // Electron 43.10.x when `<audio>` fetches `app-audio:` directly.
-  useEffect(() => {
-    setPlaying(false)
-    setDuration(0)
-    setCurrent(0)
-    setBlobUrl(null)
-
-    if (!isLocalAudio) {
-      return () => {
-        if (blobRef.current?.url) URL.revokeObjectURL(blobRef.current.url)
-        blobRef.current = null
-      }
-    }
-
-    let cancelled = false
-    const entry: { src: string; url?: string; pending?: Promise<void> } = { src }
-    blobRef.current = entry
-    entry.pending = fetch(src)
-      .then((res) => (res.ok ? res.blob() : Promise.reject(new Error(String(res.status)))))
-      .then((blob) => {
-        if (cancelled || blobRef.current !== entry) return
-        entry.url = URL.createObjectURL(blob)
-        if (audioRef.current) audioRef.current.src = entry.url
-        setBlobUrl(entry.url)
-      })
-      .catch(() => {
-        if (blobRef.current === entry) blobRef.current = null
-      })
-
-    return () => {
-      cancelled = true
-      if (blobRef.current?.url) URL.revokeObjectURL(blobRef.current.url)
-      blobRef.current = null
-    }
-  }, [src, isLocalAudio])
 
   /** Swaps the element over to a blob of the whole clip, keeping its place. */
   const loadWhole = (audio: HTMLAudioElement): Promise<void> => {
@@ -242,9 +204,6 @@ export function AudioPlayer({
       .then((blob) => {
         if (blobRef.current !== entry) return // src changed or unmounted meanwhile
         entry.url = URL.createObjectURL(blob)
-        if (isLocalAudio) {
-          setBlobUrl(entry.url)
-        }
         const at = audio.currentTime
         audio.src = entry.url
         if (at) audio.currentTime = at
@@ -256,6 +215,31 @@ export function AudioPlayer({
       })
     return entry.pending
   }
+
+  // A new src is a different clip; drop the stale progress from the last one.
+  // `app-audio:` clips are loaded whole up front rather than handing the custom
+  // scheme to `<audio>`: Chromium's media pipeline cannot reliably stream/seek
+  // non-standard schemes and crashes the renderer in Electron 43.10.x when
+  // `<audio>` fetches `app-audio:` directly. Only `loadWhole` sets the source of
+  // those. Rendering it as well would set it a second time, and that starts
+  // the load over, cancelling a play() made in between.
+  useEffect(() => {
+    setPlaying(false)
+    setDuration(0)
+    setCurrent(0)
+    const audio = audioRef.current
+    if (isLocalAudio && audio) {
+      if (audio.hasAttribute('src')) {
+        audio.removeAttribute('src')
+        audio.load()
+      }
+      void loadWhole(audio)
+    }
+    return () => {
+      if (blobRef.current?.url) URL.revokeObjectURL(blobRef.current.url)
+      blobRef.current = null
+    }
+  }, [src, isLocalAudio])
 
   // The view asked for this cell: start it, whether it was already on screen
   // or has just been scrolled into the window for this very purpose.
@@ -324,12 +308,15 @@ export function AudioPlayer({
     >
       <audio
         ref={audioRef}
-        src={isLocalAudio ? (blobUrl ?? undefined) : src}
+        src={isLocalAudio ? undefined : src}
         preload="metadata"
         className="hidden"
         onPlay={(e) => {
           pauseOthers(e.currentTarget)
-          if (playback) beginPlaylistSession(playback)
+          if (playback) {
+            beginPlaylistSession(playback)
+            playback.onPlay?.()
+          }
           setPlaying(true)
         }}
         onPause={() => setPlaying(false)}

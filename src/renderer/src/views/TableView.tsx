@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react'
 import type { Field, Table, RecordRow, SortRule, View } from '@shared/types'
 import { Button } from '@/components/ui/button'
@@ -353,15 +353,26 @@ export function TableView({
     firstWindowed?.kind === 'record' && firstWindowed.heading !== undefined
       ? rows.items[firstWindowed.heading]
       : undefined
-  // Empty rows standing in for everything above and below the window, so the
-  // scrollbar spans the whole table and the rows in view sit at their real
-  // offsets.
-  const lastWindowed = windowedRows[windowedRows.length - 1]
-  const topSpacer = headingAbove?.top ?? firstWindowed?.top ?? 0
-  const headingSpacer = headingAbove
-    ? firstWindowed.top - (headingAbove.top + headingAbove.height)
-    : 0
-  const bottomSpacer = lastWindowed ? rows.height - (lastWindowed.top + lastWindowed.height) : 0
+  // The row of the clip last played stays mounted wherever the table is
+  // scrolled to: the player is in it, and would stop along with its playlist.
+  const [playedRecordId, setPlayedRecordId] = useState<string | null>(null)
+  const playedIndex = playedRecordId ? rows.indexByRecordId.get(playedRecordId) : undefined
+  const playedRow =
+    playedIndex !== undefined && (playedIndex < firstRow || playedIndex > lastRow)
+      ? rows.items[playedIndex]
+      : undefined
+  const mountedRows = [...windowedRows]
+  if (headingAbove) mountedRows.unshift(headingAbove)
+  if (playedRow) {
+    const after = mountedRows.findIndex((row) => row.top > playedRow.top)
+    mountedRows.splice(after === -1 ? mountedRows.length : after, 0, playedRow)
+  }
+  // Empty rows stand in for everything left out, so the scrollbar spans the
+  // whole table and the rows in view sit at their real offsets.
+  const gapAfter = (index: number): number =>
+    (mountedRows[index + 1]?.top ?? rows.height) -
+    (mountedRows[index].top + mountedRows[index].height)
+  const topSpacer = mountedRows[0]?.top ?? 0
 
   /** Scrolls `recordId`'s row into the viewport if it isn't already there —
    *  and, because the window follows the scroll offset, mounts it. */
@@ -388,6 +399,17 @@ export function TableView({
       )
     },
     [rows, computeRange]
+  )
+
+  const isRecordInView = useCallback(
+    (recordId: string): boolean => {
+      const el = gridRef.current
+      const index = rows.indexByRecordId.get(recordId)
+      if (!el || index === undefined) return false
+      const { top, height } = rows.items[index]
+      return top + height > el.scrollTop && HEADER_HEIGHT + top < el.scrollTop + el.clientHeight
+    },
+    [rows]
   )
 
   // A match can be anywhere in the table, including far outside the window, so
@@ -430,14 +452,17 @@ export function TableView({
   const audioTokenRef = useRef(0)
 
   const requestAudioPlay = useCallback(
-    (fieldId: string, order: number): void => {
+    (fieldId: string, order: number, fromRecordId: string): void => {
       const recordId = audioPlaylists.get(fieldId)?.ids[order]
       if (!recordId) return
-      ensureRecordVisible(recordId)
+      // Follow the playlist down the table, unless the user has scrolled away
+      // from it to look at something else.
+      if (isRecordInView(fromRecordId)) ensureRecordVisible(recordId)
+      setPlayedRecordId(recordId)
       audioTokenRef.current += 1
       setAudioRequest({ recordId, fieldId, token: audioTokenRef.current })
     },
-    [audioPlaylists, ensureRecordVisible]
+    [audioPlaylists, ensureRecordVisible, isRecordInView]
   )
 
   // The player picks the request up while this update commits (a child's
@@ -1272,85 +1297,72 @@ export function TableView({
             </tr>
           </thead>
           <tbody>
-            {topSpacer > 0 && (
-              <tr aria-hidden>
-                <td
-                  colSpan={visibleFields.length + 2}
-                  style={{ height: topSpacer }}
-                  className="p-0"
-                />
-              </tr>
-            )}
-            {(headingAbove ? [headingAbove, ...windowedRows] : windowedRows).map((row) =>
-              row.kind === 'group' ? (
-                <GroupHeadingRow
-                  key={`group:${row.key}`}
-                  group={row.group}
-                  extent={row.extent}
-                  spacer={row === headingAbove ? headingSpacer : 0}
-                  collapsed={collapsedGroups.has(row.key)}
-                  onToggle={() => toggleGroupCollapsed(row.key)}
-                  colSpan={visibleFields.length + 2}
-                />
-              ) : (
-                <TableRecordRow
-                  key={row.record.id}
-                  projectId={projectId}
-                  viewId={view.id}
-                  record={row.record}
-                  number={row.number}
-                  isSelected={selectedRowIds.has(row.record.id)}
-                  visibleFields={visibleFields}
-                  allFields={table.fields}
-                  tables={tables}
-                  today={today}
-                  colorRules={config.colorRules}
-                  heightInfo={heightInfo}
-                  columnWidths={columnWidths}
-                  stickyLefts={stickyLefts}
-                  frozenCount={frozenCount}
-                  audioPlaylists={audioPlaylists}
-                  audioPlaybackConfig={config.audioPlayback}
-                  audioRequestFieldId={
-                    audioRequest?.recordId === row.record.id ? audioRequest.fieldId : undefined
-                  }
-                  audioRequestToken={
-                    audioRequest?.recordId === row.record.id ? audioRequest.token : undefined
-                  }
-                  requestAudioPlay={requestAudioPlay}
-                  selectedFieldId={
-                    selectedCell?.recordId === row.record.id ? selectedCell.fieldId : undefined
-                  }
-                  editingFieldId={
-                    editingCell?.recordId === row.record.id ? editingCell.fieldId : undefined
-                  }
-                  editingSeed={
-                    editingCell?.recordId === row.record.id ? editingCell.seed : undefined
-                  }
-                  matchedFields={matchedFieldsByRecordId?.get(row.record.id)}
-                  activeFindFieldId={
-                    activeMatch?.recordId === row.record.id ? activeMatch.fieldId : undefined
-                  }
-                  update={update}
-                  onToggleRowSelected={toggleRowSelected}
-                  onContextMenu={handleRowContextMenu}
-                  onCellSelect={handleCellSelect}
-                  onCellEdit={handleCellEdit}
-                  onCellCommit={handleCellCommit}
-                  onCellCancel={handleCellCancel}
-                  onOpenRecord={onOpenRecord}
-                />
+            {topSpacer > 0 && <SpacerRow height={topSpacer} colSpan={visibleFields.length + 2} />}
+            {mountedRows.map((row, index) => {
+              const gap = gapAfter(index)
+              return (
+                <Fragment key={row.kind === 'group' ? `group:${row.key}` : row.record.id}>
+                  {row.kind === 'group' ? (
+                    <GroupHeadingRow
+                      group={row.group}
+                      extent={row.extent}
+                      collapsed={collapsedGroups.has(row.key)}
+                      onToggle={() => toggleGroupCollapsed(row.key)}
+                      colSpan={visibleFields.length + 2}
+                    />
+                  ) : (
+                    <TableRecordRow
+                      projectId={projectId}
+                      viewId={view.id}
+                      record={row.record}
+                      number={row.number}
+                      isSelected={selectedRowIds.has(row.record.id)}
+                      visibleFields={visibleFields}
+                      allFields={table.fields}
+                      tables={tables}
+                      today={today}
+                      colorRules={config.colorRules}
+                      heightInfo={heightInfo}
+                      columnWidths={columnWidths}
+                      stickyLefts={stickyLefts}
+                      frozenCount={frozenCount}
+                      audioPlaylists={audioPlaylists}
+                      audioPlaybackConfig={config.audioPlayback}
+                      audioRequestFieldId={
+                        audioRequest?.recordId === row.record.id ? audioRequest.fieldId : undefined
+                      }
+                      audioRequestToken={
+                        audioRequest?.recordId === row.record.id ? audioRequest.token : undefined
+                      }
+                      requestAudioPlay={requestAudioPlay}
+                      onAudioPlay={setPlayedRecordId}
+                      selectedFieldId={
+                        selectedCell?.recordId === row.record.id ? selectedCell.fieldId : undefined
+                      }
+                      editingFieldId={
+                        editingCell?.recordId === row.record.id ? editingCell.fieldId : undefined
+                      }
+                      editingSeed={
+                        editingCell?.recordId === row.record.id ? editingCell.seed : undefined
+                      }
+                      matchedFields={matchedFieldsByRecordId?.get(row.record.id)}
+                      activeFindFieldId={
+                        activeMatch?.recordId === row.record.id ? activeMatch.fieldId : undefined
+                      }
+                      update={update}
+                      onToggleRowSelected={toggleRowSelected}
+                      onContextMenu={handleRowContextMenu}
+                      onCellSelect={handleCellSelect}
+                      onCellEdit={handleCellEdit}
+                      onCellCommit={handleCellCommit}
+                      onCellCancel={handleCellCancel}
+                      onOpenRecord={onOpenRecord}
+                    />
+                  )}
+                  {gap > 0 && <SpacerRow height={gap} colSpan={visibleFields.length + 2} />}
+                </Fragment>
               )
-            )}
-            {bottomSpacer > 0 && (
-              <tr aria-hidden>
-                <td
-                  colSpan={visibleFields.length + 2}
-                  style={{ height: bottomSpacer }}
-                  className="p-0"
-                />
-              </tr>
-            )}
+            })}
             {derived.length === 0 && table.records.length > 0 && (
               <tr>
                 <td colSpan={visibleFields.length + 2} className="border-b p-0">
@@ -1468,6 +1480,7 @@ const TableRecordRow = memo(function TableRecordRow({
   audioRequestFieldId,
   audioRequestToken,
   requestAudioPlay,
+  onAudioPlay,
   selectedFieldId,
   editingFieldId,
   editingSeed,
@@ -1500,7 +1513,8 @@ const TableRecordRow = memo(function TableRecordRow({
   audioPlaybackConfig: TableViewType['config']['audioPlayback']
   audioRequestFieldId?: string
   audioRequestToken?: number
-  requestAudioPlay: (fieldId: string, order: number) => void
+  requestAudioPlay: (fieldId: string, order: number, fromRecordId: string) => void
+  onAudioPlay: (recordId: string) => void
   selectedFieldId?: string
   editingFieldId?: string
   editingSeed?: string
@@ -1585,7 +1599,8 @@ const TableRecordRow = memo(function TableRecordRow({
             autoPlayNext: cfg?.autoPlayNext ?? true,
             repeatMode: cfg?.repeatMode ?? 'off',
             shuffleMode: cfg?.shuffleMode ?? 'off',
-            requestPlay: (order) => requestAudioPlay(field.id, order),
+            requestPlay: (order) => requestAudioPlay(field.id, order, record.id),
+            onPlay: () => onAudioPlay(record.id),
             autoPlayToken: audioRequestFieldId === field.id ? audioRequestToken : undefined
           }
         }
@@ -1622,12 +1637,20 @@ const TableRecordRow = memo(function TableRecordRow({
   )
 })
 
+/** Takes up the height of the rows left unrendered at its place. */
+function SpacerRow({ height, colSpan }: { height: number; colSpan: number }): React.JSX.Element {
+  return (
+    <tr aria-hidden>
+      <td colSpan={colSpan} style={{ height }} className="p-0" />
+    </tr>
+  )
+}
+
 /** Fixed height (`h-8`, matching GROUP_HEADER_HEIGHT): the row layout the
  *  window is computed from has to know how tall this is without measuring it. */
 const GroupHeadingRow = memo(function GroupHeadingRow({
   group,
   extent,
-  spacer,
   collapsed,
   onToggle,
   colSpan
@@ -1635,50 +1658,41 @@ const GroupHeadingRow = memo(function GroupHeadingRow({
   group: RecordGroup
   /** Height of the whole group, which the heading sticks within. */
   extent: number
-  /** Height of the group's rows left unrendered straight after the heading. */
-  spacer: number
   collapsed: boolean
   onToggle: () => void
   colSpan: number
 }): React.JSX.Element {
   const Icon = collapsed ? ChevronRight : ChevronDown
   return (
-    <>
-      <tr>
-        <td colSpan={colSpan} className="relative h-8 p-0">
-          {/* Laid over the group's rows: the heading sticks to the top of it,
-              and is pushed out by the next one as the group ends. */}
-          <div className="pointer-events-none absolute inset-x-0 top-0 z-[5]" style={{ height: extent }}>
-            {/* Opaque, since rows pass beneath it. */}
-            <div
-              className="pointer-events-auto sticky h-8 border-b bg-[color-mix(in_oklch,var(--muted)_60%,var(--background))]"
-              style={{ top: HEADER_HEIGHT }}
+    <tr>
+      <td colSpan={colSpan} className="relative h-8 p-0">
+        {/* Laid over the group's rows: the heading sticks to the top of it,
+            and is pushed out by the next one as the group ends. */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-[5]" style={{ height: extent }}>
+          {/* Opaque, since rows pass beneath it. */}
+          <div
+            className="pointer-events-auto sticky h-8 border-b bg-[color-mix(in_oklch,var(--muted)_60%,var(--background))]"
+            style={{ top: HEADER_HEIGHT }}
+          >
+            <button
+              type="button"
+              onClick={onToggle}
+              aria-expanded={!collapsed}
+              className="sticky left-0 inline-flex h-full items-center gap-2 px-3 text-left hover:text-foreground"
             >
-              <button
-                type="button"
-                onClick={onToggle}
-                aria-expanded={!collapsed}
-                className="sticky left-0 inline-flex h-full items-center gap-2 px-3 text-left hover:text-foreground"
-              >
-                <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                {group.choice ? (
-                  <ChoiceBadge choice={group.choice} />
-                ) : (
-                  <span className="text-xs font-medium">{group.label}</span>
-                )}
-                <span className="text-xs tabular-nums text-muted-foreground">
-                  {group.records.length}
-                </span>
-              </button>
-            </div>
+              <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+              {group.choice ? (
+                <ChoiceBadge choice={group.choice} />
+              ) : (
+                <span className="text-xs font-medium">{group.label}</span>
+              )}
+              <span className="text-xs tabular-nums text-muted-foreground">
+                {group.records.length}
+              </span>
+            </button>
           </div>
-        </td>
-      </tr>
-      {spacer > 0 && (
-        <tr aria-hidden>
-          <td colSpan={colSpan} style={{ height: spacer }} className="p-0" />
-        </tr>
-      )}
-    </>
+        </div>
+      </td>
+    </tr>
   )
 })
