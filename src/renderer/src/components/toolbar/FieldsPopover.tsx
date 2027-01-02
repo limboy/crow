@@ -63,12 +63,12 @@ export function FieldsPopover({
           <ToolbarButton
             icon={hiddenCount > 0 ? EyeOff : Eye}
             label="Fields"
-            count={hiddenCount > 0 ? hiddenCount : undefined}
+            value={hiddenCount > 0 ? hiddenCount : undefined}
             active={hiddenCount > 0}
           />
         }
       />
-      <PopoverContent className="w-64 p-1.5" align="start">
+      <PopoverContent className="w-64 p-1.5" align="end">
         {onReorder ? (
           <DndContext
             sensors={sensors}

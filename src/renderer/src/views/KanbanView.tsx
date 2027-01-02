@@ -30,6 +30,7 @@ import { FilterPopover } from '@/components/toolbar/FilterPopover'
 import { GroupSelect } from '@/components/toolbar/GroupSelect'
 import { ImageFieldSelect } from '@/components/toolbar/ImageFieldSelect'
 import { SortPopover } from '@/components/toolbar/SortPopover'
+import { ViewTools } from '@/components/toolbar/ViewTools'
 import {
   applyFilters,
   applySorts,
@@ -305,52 +306,50 @@ function Toolbar({
   find: ViewFindController
 }): React.JSX.Element {
   return (
-    <>
-      <div className="flex h-10 shrink-0 items-center gap-0.5 border-b px-3">
-        <GroupSelect
-          fields={selectFields}
-          value={config.groupByFieldId}
-          onChange={(groupByFieldId) => patchConfig({ groupByFieldId })}
-          label="Group"
-          noneLabel="None"
+    <ViewTools>
+      <GroupSelect
+        fields={selectFields}
+        value={config.groupByFieldId}
+        onChange={(groupByFieldId) => patchConfig({ groupByFieldId })}
+        label="Group"
+        noneLabel="None"
+      />
+      {imageFields.length > 0 && (
+        <ImageFieldSelect
+          fields={imageFields}
+          value={config.imageFieldId}
+          aspectRatio={config.imageAspectRatio}
+          onFieldChange={(imageFieldId) => patchConfig({ imageFieldId })}
+          onAspectRatioChange={(imageAspectRatio) => patchConfig({ imageAspectRatio })}
         />
-        {imageFields.length > 0 && (
-          <ImageFieldSelect
-            fields={imageFields}
-            value={config.imageFieldId}
-            aspectRatio={config.imageAspectRatio}
-            onFieldChange={(imageFieldId) => patchConfig({ imageFieldId })}
-            onAspectRatioChange={(imageAspectRatio) => patchConfig({ imageAspectRatio })}
-          />
-        )}
-        <FieldsPopover
-          fields={viewFields ?? table.fields}
-          hiddenFieldIds={config.hiddenFieldIds}
-          onChange={(hiddenFieldIds) => patchConfig({ hiddenFieldIds })}
-          onReorder={(fieldOrder) => patchConfig({ fieldOrder })}
-          lockedFieldId={table.fields[0]?.id}
-        />
-        <FilterPopover
-          fields={table.fields}
-          filters={config.filters}
-          match={config.filterMatch}
-          onMatchChange={(filterMatch) => patchConfig({ filterMatch })}
-          onChange={(filters) => patchConfig({ filters })}
-        />
-        <SortPopover
-          fields={table.fields}
-          sorts={config.sorts}
-          onChange={(sorts) => patchConfig({ sorts })}
-        />
-        <ColorPopover
-          fields={table.fields}
-          rules={config.colorRules}
-          allowCellTarget={false}
-          onChange={(colorRules) => patchConfig({ colorRules })}
-        />
-        <ViewFindControl find={find} className="ml-auto" />
-      </div>
-    </>
+      )}
+      <FieldsPopover
+        fields={viewFields ?? table.fields}
+        hiddenFieldIds={config.hiddenFieldIds}
+        onChange={(hiddenFieldIds) => patchConfig({ hiddenFieldIds })}
+        onReorder={(fieldOrder) => patchConfig({ fieldOrder })}
+        lockedFieldId={table.fields[0]?.id}
+      />
+      <FilterPopover
+        fields={table.fields}
+        filters={config.filters}
+        match={config.filterMatch}
+        onMatchChange={(filterMatch) => patchConfig({ filterMatch })}
+        onChange={(filters) => patchConfig({ filters })}
+      />
+      <SortPopover
+        fields={table.fields}
+        sorts={config.sorts}
+        onChange={(sorts) => patchConfig({ sorts })}
+      />
+      <ColorPopover
+        fields={table.fields}
+        rules={config.colorRules}
+        allowCellTarget={false}
+        onChange={(colorRules) => patchConfig({ colorRules })}
+      />
+      <ViewFindControl find={find} />
+    </ViewTools>
   )
 }
 

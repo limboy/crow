@@ -24,7 +24,7 @@ export function RowHeightSelect({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<ToolbarButton icon={active.icon} label="Row Height" />} />
-      <DropdownMenuContent align="start" className="w-44">
+      <DropdownMenuContent align="end" className="w-44">
         <DropdownMenuGroup>
           <DropdownMenuLabel className="text-xs text-muted-foreground">
             Row Height

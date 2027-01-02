@@ -271,6 +271,46 @@
   scrollbar-width: none;
 }
 
+/* Fades out whichever end of a sideways scroll has more beyond it. With nothing
+   to scroll its timeline never runs, and neither end fades. */
+@property --fade-start {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --fade-end {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes fade-edges {
+  from {
+    --fade-start: 0px;
+    --fade-end: 24px;
+  }
+  15% {
+    --fade-start: 24px;
+  }
+  85% {
+    --fade-end: 24px;
+  }
+  to {
+    --fade-start: 24px;
+    --fade-end: 0px;
+  }
+}
+@utility fade-edges {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--fade-start),
+    black calc(100% - var(--fade-end)),
+    transparent
+  );
+  animation: fade-edges linear both;
+  animation-timeline: scroll(self inline);
+}
+
 /* A button, or anything else raised that can be pressed. */
 @utility control-raised {
   background: var(--control);

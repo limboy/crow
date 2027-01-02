@@ -47,6 +47,7 @@ import { FilterPopover } from '@/components/toolbar/FilterPopover'
 import { GroupSelect } from '@/components/toolbar/GroupSelect'
 import { ImageFieldSelect } from '@/components/toolbar/ImageFieldSelect'
 import { SortPopover } from '@/components/toolbar/SortPopover'
+import { ViewTools } from '@/components/toolbar/ViewTools'
 import { applyFilters, applySorts, recordColors } from '@/lib/derive'
 import {
   CARD_ACCENT_CLASSES,
@@ -215,87 +216,80 @@ export function CalendarView({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="@container flex h-10 shrink-0 items-center gap-2 border-b px-3">
-        {/* In a narrow window this side scrolls, and never pushes the calendar's
-            own controls off the edge. Padded so that it doesn't cut off the
-            focus ring of the buttons at its ends. */}
-        <div className="no-scrollbar -mx-1 flex h-full min-w-0 items-center gap-1 overflow-x-auto px-1">
-          <GroupSelect
-            fields={dateSources}
-            value={dateSource?.id}
-            onChange={(dateFieldId) => patchConfig({ dateFieldId })}
-            label="Date"
-            icon={CalendarDays}
-            allowNone={false}
+      <ViewTools>
+        <GroupSelect
+          fields={dateSources}
+          value={dateSource?.id}
+          onChange={(dateFieldId) => patchConfig({ dateFieldId })}
+          label="Date"
+          icon={CalendarDays}
+          allowNone={false}
+        >
+          {dateFields.length === 0 && (
+            <>
+              <DropdownMenuItem onClick={() => setAddFieldOpen(true)}>
+                Add Date Field…
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
+          <DropdownMenuCheckboxItem
+            checked={showHours}
+            onCheckedChange={(checked) => patchConfig({ showHours: checked === true })}
           >
-            {dateFields.length === 0 && (
-              <>
-                <DropdownMenuItem onClick={() => setAddFieldOpen(true)}>
-                  Add Date Field…
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-              </>
+            Show Hours
+          </DropdownMenuCheckboxItem>
+        </GroupSelect>
+        {mode !== 'month' && !showHours && imageFields.length > 0 && (
+          <ImageFieldSelect
+            fields={imageFields}
+            value={config.imageFieldId}
+            aspectRatio={config.imageAspectRatio}
+            onFieldChange={(imageFieldId) => patchConfig({ imageFieldId })}
+            onAspectRatioChange={(imageAspectRatio) => patchConfig({ imageAspectRatio })}
+          />
+        )}
+        {mode !== 'month' && (
+          <FieldsPopover
+            // The date source and cover image are shown by the card's own
+            // chrome rather than as detail rows, so listing them here would
+            // offer a checkbox that changes nothing.
+            fields={viewFields.filter(
+              (field) => field.id !== dateSource?.id && field.id !== imageField?.id
             )}
-            <DropdownMenuCheckboxItem
-              checked={showHours}
-              onCheckedChange={(checked) => patchConfig({ showHours: checked === true })}
-            >
-              Show Hours
-            </DropdownMenuCheckboxItem>
-          </GroupSelect>
-          {mode !== 'month' && !showHours && imageFields.length > 0 && (
-            <ImageFieldSelect
-              fields={imageFields}
-              value={config.imageFieldId}
-              aspectRatio={config.imageAspectRatio}
-              onFieldChange={(imageFieldId) => patchConfig({ imageFieldId })}
-              onAspectRatioChange={(imageAspectRatio) => patchConfig({ imageAspectRatio })}
-            />
-          )}
-          {mode !== 'month' && (
-            <FieldsPopover
-              // The date source and cover image are shown by the card's own
-              // chrome rather than as detail rows, so listing them here would
-              // offer a checkbox that changes nothing.
-              fields={viewFields.filter(
-                (field) => field.id !== dateSource?.id && field.id !== imageField?.id
-              )}
-              hiddenFieldIds={config.hiddenFieldIds}
-              onChange={(hiddenFieldIds) => patchConfig({ hiddenFieldIds })}
-              onReorder={(fieldOrder) => patchConfig({ fieldOrder })}
-              lockedFieldId={table.fields[0]?.id}
-            />
-          )}
-          <FilterPopover
-            fields={table.fields}
-            filters={config.filters}
-            match={config.filterMatch}
-            onMatchChange={(filterMatch) => patchConfig({ filterMatch })}
-            onChange={(filters) => patchConfig({ filters })}
+            hiddenFieldIds={config.hiddenFieldIds}
+            onChange={(hiddenFieldIds) => patchConfig({ hiddenFieldIds })}
+            onReorder={(fieldOrder) => patchConfig({ fieldOrder })}
+            lockedFieldId={table.fields[0]?.id}
           />
-          <SortPopover
-            fields={table.fields}
-            sorts={config.sorts}
-            onChange={(sorts) => patchConfig({ sorts })}
-          />
-          <ColorPopover
-            fields={table.fields}
-            rules={config.colorRules}
-            allowCellTarget={false}
-            onChange={(colorRules) => patchConfig({ colorRules })}
-          />
-        </div>
+        )}
+        <FilterPopover
+          fields={table.fields}
+          filters={config.filters}
+          match={config.filterMatch}
+          onMatchChange={(filterMatch) => patchConfig({ filterMatch })}
+          onChange={(filters) => patchConfig({ filters })}
+        />
+        <SortPopover
+          fields={table.fields}
+          sorts={config.sorts}
+          onChange={(sorts) => patchConfig({ sorts })}
+        />
+        <ColorPopover
+          fields={table.fields}
+          rules={config.colorRules}
+          allowCellTarget={false}
+          onChange={(colorRules) => patchConfig({ colorRules })}
+        />
+      </ViewTools>
 
-        <div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
-          {mode === 'day' ? (
-            <span className="text-sm font-semibold">
-              <span className="@max-[56rem]:hidden">{formatRangeTitle(anchorDate, mode)}</span>
-              <span className="@min-[56rem]:hidden">{format(anchorDate, 'EEE, MMM d')}</span>
-            </span>
-          ) : (
-            <span className="text-sm font-semibold">{formatRangeTitle(anchorDate, mode)}</span>
-          )}
+      {/* Which days are shown, over the days themselves. */}
+      <div className="flex h-12 shrink-0 items-center gap-3 pr-4 pl-5">
+        <h2 className="min-w-0 truncate text-[17px] font-semibold tracking-tight">
+          {formatRangeTitle(anchorDate, mode)}
+        </h2>
 
+        <div className="ml-auto flex shrink-0 items-center gap-3">
           <Tabs value={mode} onValueChange={changeMode}>
             <TabsList aria-label="Calendar range" className="group-data-horizontal/tabs:h-6">
               <TabsTrigger value="month">Month</TabsTrigger>

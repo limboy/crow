@@ -93,12 +93,12 @@ export function ColorPopover({
           <ToolbarButton
             icon={Paintbrush}
             label="Color"
-            count={list.length > 0 ? list.length : undefined}
+            value={list.length > 0 ? list.length : undefined}
             active={list.length > 0}
           />
         }
       />
-      <PopoverContent className="w-[540px] max-h-[70vh] gap-2.5 overflow-y-auto p-3" align="start">
+      <PopoverContent className="w-[540px] max-h-[70vh] gap-2.5 overflow-y-auto p-3" align="end">
         {list.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             Highlight {allowCellTarget ? 'rows or cells' : 'cards'} when records match conditions.

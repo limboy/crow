@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type Ref } from 'react'
 import { useParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -16,12 +16,12 @@ import {
 } from 'lucide-react'
 import type { Project, Table, View, ViewType } from '@shared/types'
 import { Button } from '@/components/ui/button'
-import { Separator } from '@/components/ui/separator'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { InlineRename } from '@/components/InlineRename'
 import { PageHeader } from '@/components/PageHeader'
 import { ProjectCommandPalette } from '@/components/ProjectSearchDialogs'
 import { RecordDialog } from '@/components/RecordDialog'
+import { ViewToolsSlot } from '@/components/toolbar/ViewTools'
 import { TableView } from '@/views/TableView'
 import { KanbanView } from '@/views/KanbanView'
 import { GalleryView } from '@/views/GalleryView'
@@ -120,6 +120,7 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
     () => ({ openRecord, updateProject }),
     [openRecord, updateProject]
   )
+  const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null)
   const { commandOpen, setCommandOpen } = useCommandShortcut()
   useMenuCommand('search', () => setCommandOpen(true))
 
@@ -190,7 +191,6 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
         <div className="flex h-full flex-col">
           <PageHeader>
             <DocumentTitle name={project.name} />
-            <Separator orientation="vertical" className="mx-1.5 !h-4 !self-center" />
             <TableTabs
               project={project}
               activeTableId={activeTable?.id}
@@ -209,54 +209,57 @@ function ProjectPageContent({ id }: { id: string }): React.JSX.Element {
               activeViewId={activeView?.id}
               onSelect={selectView}
               update={update}
+              toolsRef={setToolsSlot}
             />
           )}
 
           <div className="min-h-0 flex-1">
-            <ErrorBoundary key={activeView?.id} message="This view couldn’t be shown.">
-              {activeTable && activeView?.type === 'table' && (
-                <TableView
-                  projectId={project.id}
-                  table={activeTable}
-                  view={activeView}
-                  update={update}
-                  onOpenRecord={openFromView}
-                />
-              )}
-              {activeTable && activeView?.type === 'kanban' && (
-                <KanbanView
-                  table={activeTable}
-                  view={activeView}
-                  update={update}
-                  onOpenRecord={openFromView}
-                />
-              )}
-              {activeTable && activeView?.type === 'gallery' && (
-                <GalleryView
-                  table={activeTable}
-                  view={activeView}
-                  update={update}
-                  onOpenRecord={openFromView}
-                />
-              )}
-              {activeTable && activeView?.type === 'calendar' && (
-                <CalendarView
-                  table={activeTable}
-                  view={activeView}
-                  update={update}
-                  onOpenRecord={openFromView}
-                />
-              )}
-              {activeTable && activeView?.type === 'dashboard' && (
-                <DashboardView
-                  key={activeView.id}
-                  table={activeTable}
-                  view={activeView}
-                  update={update}
-                  onOpenRecord={openFromView}
-                />
-              )}
-            </ErrorBoundary>
+            <ViewToolsSlot.Provider value={toolsSlot}>
+              <ErrorBoundary key={activeView?.id} message="This view couldn’t be shown.">
+                {activeTable && activeView?.type === 'table' && (
+                  <TableView
+                    projectId={project.id}
+                    table={activeTable}
+                    view={activeView}
+                    update={update}
+                    onOpenRecord={openFromView}
+                  />
+                )}
+                {activeTable && activeView?.type === 'kanban' && (
+                  <KanbanView
+                    table={activeTable}
+                    view={activeView}
+                    update={update}
+                    onOpenRecord={openFromView}
+                  />
+                )}
+                {activeTable && activeView?.type === 'gallery' && (
+                  <GalleryView
+                    table={activeTable}
+                    view={activeView}
+                    update={update}
+                    onOpenRecord={openFromView}
+                  />
+                )}
+                {activeTable && activeView?.type === 'calendar' && (
+                  <CalendarView
+                    table={activeTable}
+                    view={activeView}
+                    update={update}
+                    onOpenRecord={openFromView}
+                  />
+                )}
+                {activeTable && activeView?.type === 'dashboard' && (
+                  <DashboardView
+                    key={activeView.id}
+                    table={activeTable}
+                    view={activeView}
+                    update={update}
+                    onOpenRecord={openFromView}
+                  />
+                )}
+              </ErrorBoundary>
+            </ViewToolsSlot.Provider>
           </div>
 
           {recordTable && (
@@ -352,7 +355,7 @@ function DocumentTitle({ name }: { name: string }): React.JSX.Element {
   return (
     <span
       title={name}
-      className="no-drag max-w-64 shrink-0 truncate text-[15px] font-semibold"
+      className="no-drag mr-2.5 max-w-64 shrink-0 truncate text-sm font-semibold"
       onClick={(e) => {
         if (e.metaKey) void window.api.showDocumentPathMenu()
       }}
@@ -427,7 +430,8 @@ function HistoryButtons({ history }: { history: ProjectHistory }): React.JSX.Ele
   )
 }
 
-/** One tab in a strip: a table in the title bar, or a view under it. */
+/** One tab in a strip: a table in the title bar, or a view under it. The table
+ *  is filled in and the view underlined, so that the two don't read as one. */
 function Tab({
   name,
   kind,
@@ -475,16 +479,20 @@ function Tab({
         void showMenu(entries)
       }}
       className={cn(
-        'flex h-7 shrink-0 items-center rounded-md text-sm',
-        active
-          ? 'bg-foreground/8 font-medium'
-          : 'text-muted-foreground hover:bg-foreground/4 hover:text-foreground'
+        'flex shrink-0 items-center text-sm',
+        active ? 'font-medium' : 'text-muted-foreground hover:text-foreground',
+        kind === 'table' && 'h-7 rounded-md',
+        kind === 'table' && (active ? 'bg-foreground/8' : 'hover:bg-foreground/4'),
+        kind === 'view' &&
+          'relative h-full after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full',
+        kind === 'view' && active && 'after:bg-foreground'
       )}
     >
       <button
         className={cn(
-          'flex h-full items-center gap-1.5 rounded-md pl-2.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
-          active ? 'pr-1' : 'pr-2.5'
+          'flex h-7 items-center gap-1.5 rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
+          kind === 'table' ? 'px-2.5' : 'px-2',
+          active && 'pr-1'
         )}
         aria-current={active ? 'true' : undefined}
         onClick={onSelect}
@@ -497,7 +505,7 @@ function Tab({
         <button
           {...menuButton}
           aria-label={`${name} ${kind} menu`}
-          className="flex h-full items-center rounded-r-md pr-2 pl-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:text-foreground"
+          className="flex h-7 items-center rounded-r-md pr-2 pl-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:text-foreground"
         >
           <ChevronDown className="size-3" />
         </button>
@@ -577,7 +585,7 @@ function TableTabs({
       {/* Padded so that scrolling doesn't cut off a tab's focus outline. */}
       <div
         ref={stripRef}
-        className="no-scrollbar -m-1 flex min-w-0 scroll-px-1 items-center gap-0.5 overflow-x-auto p-1"
+        className="no-scrollbar fade-edges -m-1 flex min-w-0 scroll-px-1 items-center gap-0.5 overflow-x-auto p-1"
       >
         {project.tables.map((table) => (
           <Tab
@@ -620,12 +628,15 @@ function ViewTabs({
   table,
   activeViewId,
   onSelect,
-  update
+  update,
+  toolsRef
 }: {
   table: Table
   activeViewId?: string
   onSelect: (viewId: string) => void
   update: TableUpdater
+  /** Where the view being shown puts its tools. */
+  toolsRef: Ref<HTMLDivElement>
 }): React.JSX.Element {
   const stripRef = useRevealActive(activeViewId)
   // Relation columns export as the labels of the records they link to, which
@@ -694,12 +705,13 @@ function ViewTabs({
   return (
     <div
       onContextMenu={(e) => e.preventDefault()}
-      className="flex h-8 shrink-0 items-center gap-0.5 px-3"
+      className="flex h-10 shrink-0 items-center gap-0.5 border-b px-3"
     >
-      {/* Padded so that scrolling doesn't cut off a tab's focus outline. */}
+      {/* Padded so that scrolling doesn't cut off a tab's focus outline, and a
+          pixel taller than the row, to lay the underline over its border. */}
       <div
         ref={stripRef}
-        className="no-scrollbar -m-1 flex min-w-0 scroll-px-1 items-center gap-0.5 overflow-x-auto p-1"
+        className="no-scrollbar fade-edges -mx-1 -mb-px flex h-10 min-w-24 shrink-[99999] scroll-px-1 items-center gap-0.5 self-start overflow-x-auto px-1"
       >
         {table.views.map((view) => (
           <Tab
@@ -733,6 +745,13 @@ function ViewTabs({
         <Plus />
         <span className="sr-only">New View</span>
       </Button>
+
+      {/* When there isn't room for everything, the tabs give way first, and only
+          then do the tools scroll. */}
+      <div
+        ref={toolsRef}
+        className="no-scrollbar fade-edges -mr-1 ml-auto flex h-full min-w-0 scroll-px-1 items-center gap-0.5 overflow-x-auto pr-1 pl-4"
+      />
     </div>
   )
 }

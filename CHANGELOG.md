@@ -6,6 +6,10 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 
 ## Unreleased
 
+- The top of the window is calmer and a row shorter, leaving more room for your records. Views and their tools now share one row: views on the left with the current one underlined, and fields, filter, sort, group, color, row height and find as icons on the right. Point at an icon to see its name; one that's in use shows what it's set to.
+- A document's title no longer crowds the window's close, minimize and zoom buttons.
+- The calendar shows its month, week or day as a heading above the days.
+- When there are more tables or views than fit, the tabs fade out at the edge where there are more to scroll to.
 - An audio column set to play the next clip no longer stops when you scroll away from the clip being played, or when it starts again from the top. Scroll elsewhere and it plays on without pulling the table back.
 
 ## 4.6.0 - 2027-01-01

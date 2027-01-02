@@ -44,12 +44,14 @@ export function GroupSelect({
         render={
           <ToolbarButton
             icon={icon}
-            label={active ? `${label}: ${active.name}` : label}
-            active={active !== undefined}
+            label={label}
+            value={active?.name}
+            // One that always has a field isn't "on" for having it.
+            active={allowNone && active !== undefined}
           />
         }
       />
-      <DropdownMenuContent align="start" className="w-52">
+      <DropdownMenuContent align="end" className="w-52">
         <DropdownMenuRadioGroup
           value={active?.id ?? NONE_VALUE}
           onValueChange={(next) => onChange(next === NONE_VALUE ? undefined : (next as string))}

@@ -11,6 +11,7 @@ import { FieldsPopover } from '@/components/toolbar/FieldsPopover'
 import { FilterPopover } from '@/components/toolbar/FilterPopover'
 import { ImageFieldSelect } from '@/components/toolbar/ImageFieldSelect'
 import { SortPopover } from '@/components/toolbar/SortPopover'
+import { ViewTools } from '@/components/toolbar/ViewTools'
 import { applyFilters, applySorts, recordColors } from '@/lib/derive'
 import {
   CARD_ACCENT_CLASSES,
@@ -116,7 +117,7 @@ export function GalleryView({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-10 shrink-0 items-center gap-0.5 border-b px-3">
+      <ViewTools>
         {imageFields.length > 0 ? (
           <ImageFieldSelect
             fields={imageFields}
@@ -163,8 +164,8 @@ export function GalleryView({
           allowCellTarget={false}
           onChange={(colorRules) => patchConfig({ colorRules })}
         />
-        <ViewFindControl find={find} className="ml-auto" />
-      </div>
+        <ViewFindControl find={find} />
+      </ViewTools>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         {derived.length === 0 && table.records.length > 0 && (

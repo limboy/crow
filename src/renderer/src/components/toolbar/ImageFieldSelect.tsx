@@ -53,7 +53,7 @@ export function ImageFieldSelect({
           />
         }
       />
-      <DropdownMenuContent align="start" className="w-52">
+      <DropdownMenuContent align="end" className="w-52">
         <DropdownMenuRadioGroup
           value={active?.id ?? NONE_VALUE}
           onValueChange={(next) =>

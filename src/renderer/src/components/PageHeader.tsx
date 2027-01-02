@@ -23,10 +23,10 @@ export function PageHeader({
     <header
       onContextMenu={(e) => e.preventDefault()}
       className={cn(
-        'titlebar-drag flex h-12 shrink-0 items-center gap-1 pr-2.5 pl-3 transition-[padding] duration-200 ease-out',
+        'titlebar-drag flex h-12 shrink-0 items-center gap-1 pr-2.5 pl-5 transition-[padding] duration-200 ease-out',
         standalone
-          ? 'pl-(--titlebar-inset)'
-          : !sidebarOpen && 'pl-[calc(var(--titlebar-inset)+38px)]',
+          ? 'pl-[calc(var(--titlebar-inset)+12px)]'
+          : !sidebarOpen && 'pl-[calc(var(--titlebar-inset)+44px)]',
         className
       )}
     >

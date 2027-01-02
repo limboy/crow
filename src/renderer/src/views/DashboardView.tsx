@@ -6,6 +6,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { ChartDialog } from '@/components/ChartDialog'
 import { ChartFigure } from '@/components/charts/ChartFigure'
 import { FilterPopover } from '@/components/toolbar/FilterPopover'
+import { ViewTools } from '@/components/toolbar/ViewTools'
 import { applyFilters } from '@/lib/derive'
 import { chartMeasureLabel, chartTitle, chartTypeInfo } from '@/lib/charts'
 import * as ops from '@/lib/ops'
@@ -81,7 +82,19 @@ export function DashboardView({
     <div className="flex h-full flex-col">
       {/* One filter row above everything it scopes, rather than a control per
           card — every chart re-renders against the same records. */}
-      <div className="flex h-10 shrink-0 items-center gap-0.5 border-b px-3">
+      <ViewTools>
+        <span className="mr-2 shrink-0 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+          {records.length.toLocaleString()} {records.length === 1 ? 'record' : 'records'}
+          {records.length !== table.records.length &&
+            ` of ${table.records.length.toLocaleString()}`}
+        </span>
+        <FilterPopover
+          fields={table.fields}
+          filters={config.filters}
+          match={config.filterMatch}
+          onMatchChange={(filterMatch) => patchConfig({ filterMatch })}
+          onChange={(filters) => patchConfig({ filters })}
+        />
         <Button
           variant="ghost"
           size="sm"
@@ -91,19 +104,7 @@ export function DashboardView({
           <Plus className="size-3.5 text-muted-foreground" />
           Add Chart
         </Button>
-        <FilterPopover
-          fields={table.fields}
-          filters={config.filters}
-          match={config.filterMatch}
-          onMatchChange={(filterMatch) => patchConfig({ filterMatch })}
-          onChange={(filters) => patchConfig({ filters })}
-        />
-        <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-          {records.length.toLocaleString()} {records.length === 1 ? 'record' : 'records'}
-          {records.length !== table.records.length &&
-            ` of ${table.records.length.toLocaleString()}`}
-        </span>
-      </div>
+      </ViewTools>
 
       {config.charts.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">

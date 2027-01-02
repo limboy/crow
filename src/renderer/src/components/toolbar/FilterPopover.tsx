@@ -67,12 +67,12 @@ export function FilterPopover({
           <ToolbarButton
             icon={ListFilter}
             label={label}
-            count={filters.length > 0 ? filters.length : undefined}
+            value={filters.length > 0 ? filters.length : undefined}
             active={filters.length > 0}
           />
         }
       />
-      <PopoverContent className="w-[500px] gap-2.5 p-3" align="start">
+      <PopoverContent className="w-[500px] gap-2.5 p-3" align="end">
         {filters.length === 0 ? (
           <p className="text-sm text-muted-foreground">No filters applied.</p>
         ) : (

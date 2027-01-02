@@ -30,12 +30,12 @@ export function SortPopover({
           <ToolbarButton
             icon={ArrowUpDown}
             label="Sort"
-            count={sorts.length > 0 ? sorts.length : undefined}
+            value={sorts.length > 0 ? sorts.length : undefined}
             active={sorts.length > 0}
           />
         }
       />
-      <PopoverContent className="w-96 gap-2.5 p-3" align="start">
+      <PopoverContent className="w-96 gap-2.5 p-3" align="end">
         {sorts.length === 0 ? (
           <p className="text-sm text-muted-foreground">No sorts applied.</p>
         ) : (

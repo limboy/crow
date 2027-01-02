@@ -17,6 +17,7 @@ import { FilterPopover } from '@/components/toolbar/FilterPopover'
 import { SortPopover } from '@/components/toolbar/SortPopover'
 import { GroupSelect } from '@/components/toolbar/GroupSelect'
 import { RowHeightSelect } from '@/components/toolbar/RowHeightSelect'
+import { ViewTools } from '@/components/toolbar/ViewTools'
 import { applyFilters, applySorts, groupRecords, recordColors, type RecordGroup } from '@/lib/derive'
 import { confirmDeleteRecords } from '@/lib/confirm'
 import { changeField } from '@/lib/convert'
@@ -1117,7 +1118,39 @@ export function TableView({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-10 shrink-0 items-center gap-0.5 border-b px-3">
+      <ViewTools>
+        {selectedVisibleCount > 0 && (
+          <div className="mr-2 flex shrink-0 items-center gap-2">
+            <span
+              className="text-xs whitespace-nowrap text-muted-foreground"
+              title={
+                hiddenSelectedCount > 0
+                  ? 'Rows hidden by a filter or a collapsed group stay as they are.'
+                  : undefined
+              }
+            >
+              {selectedVisibleCount} selected
+              {hiddenSelectedCount > 0 && ` (${hiddenSelectedCount} more hidden)`}
+            </span>
+            <BulkEditPopover
+              projectId={projectId}
+              fields={table.fields}
+              count={selectedVisibleCount}
+              onApply={(fieldId, value, mode) => {
+                const ids = visibleSelectedIds()
+                update((p) => ops.setRecordsValue(p, ids, fieldId, value, mode))
+              }}
+            />
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => void deleteSelectedRows()}
+            >
+              <Trash2 className="size-3.5" />
+              Delete
+            </Button>
+          </div>
+        )}
         <FieldsPopover
           fields={viewFields}
           hiddenFieldIds={config.hiddenFieldIds}
@@ -1165,42 +1198,8 @@ export function TableView({
           value={config.rowHeight}
           onChange={(rowHeight) => patchConfig({ rowHeight })}
         />
-        <div className="ml-auto flex items-center gap-2">
-          {selectedVisibleCount > 0 && (
-            <>
-              <span
-                className="text-xs text-muted-foreground"
-                title={
-                  hiddenSelectedCount > 0
-                    ? 'Rows hidden by a filter or a collapsed group stay as they are.'
-                    : undefined
-                }
-              >
-                {selectedVisibleCount} selected
-                {hiddenSelectedCount > 0 && ` (${hiddenSelectedCount} more hidden)`}
-              </span>
-              <BulkEditPopover
-                projectId={projectId}
-                fields={table.fields}
-                count={selectedVisibleCount}
-                onApply={(fieldId, value, mode) => {
-                  const ids = visibleSelectedIds()
-                  update((p) => ops.setRecordsValue(p, ids, fieldId, value, mode))
-                }}
-              />
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() => void deleteSelectedRows()}
-              >
-                <Trash2 className="size-3.5" />
-                Delete
-              </Button>
-            </>
-          )}
-          <ViewFindControl find={find} />
-        </div>
-      </div>
+        <ViewFindControl find={find} />
+      </ViewTools>
 
       <div
         ref={gridRef}
