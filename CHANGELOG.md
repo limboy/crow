@@ -6,6 +6,8 @@ what the app's update window shows. Add to **Unreleased** as changes are made;
 
 ## Unreleased
 
+## 4.7.0 - 2027-01-02
+
 - The top of the window is calmer and a row shorter, leaving more room for your records. Views and their tools now share one row: views on the left with the current one underlined, and fields, filter, sort, group, color, row height and find as icons on the right. Point at an icon to see its name; one that's in use shows what it's set to.
 - A document's title no longer crowds the window's close, minimize and zoom buttons.
 - The calendar shows its month, week or day as a heading above the days.
